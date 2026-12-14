@@ -1,0 +1,610 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT-0
+"""Copy missing objects between two S3 buckets with reviewed, conditional writes."""
+
+import argparse
+import base64
+import contextlib
+import hashlib
+import hmac
+import http.client
+import json
+import os
+import re
+import signal
+import ssl
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import quote, unquote_to_bytes, urlsplit
+
+VERSION = "0.1.0"
+TOOL = "s3duet"
+
+
+class Refused(Exception):
+    """A sanitized operational error, safe to print."""
+
+
+class Invalid(Refused):
+    """Do not trust the contents returned by this endpoint."""
+
+
+class Usage(Exception):
+    """Invalid local settings. Never include a credential or raw URL."""
+
+
+class Deadline(Exception):
+    pass
+
+
+def expired(*_):
+    raise Deadline()
+
+
+def need(ok, message):
+    if not ok:
+        raise Invalid(message)
+
+
+def canonical(doc):
+    return json.dumps(doc, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def approval(doc):
+    return hashlib.sha256(canonical(doc)).hexdigest()
+
+
+def parse_url(raw, allow_http):
+    # Keep the authority used for TLS, requests and plan identity identical.
+    if not re.fullmatch(r"https?://[!-~]+", raw) or any(c in raw for c in ("\\", "?", "#")):
+        raise Usage("expected an HTTP(S) endpoint with no userinfo, query or fragment")
+    try:
+        u = urlsplit(raw)
+        host = u.hostname
+        port = u.port if u.port is not None else (443 if u.scheme == "https" else 80)
+    except ValueError:
+        raise Usage("invalid host or port") from None
+    authority = r"(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:]+\])(?::[0-9]+)?"
+    if not host or not port or not re.fullmatch(authority, u.netloc):
+        raise Usage("invalid endpoint authority")
+    if u.scheme == "http" and host not in ("127.0.0.1", "::1") and not allow_http:
+        raise Usage("use HTTPS, or --allow-http only in a trusted test network")
+    addr = "[" + host + "]" if ":" in host else host
+    if port != (443 if u.scheme == "https" else 80):
+        addr += ":" + str(port)
+    return u.scheme + "://" + addr, host, port, u.path
+
+
+class Endpoint:
+    def __init__(self, raw, side, args, context):
+        self.side = side
+        self.origin, self.host, self.port, self.path = parse_url(raw, args.allow_http)
+        self.auth = credentials(side)
+        self.context = context
+        self.timeout = args.timeout
+
+    @contextlib.contextmanager
+    def request(self, method, path, headers=None, body=None, ok=(200,), payload_hash=None):
+        if self.origin.startswith("https:"):
+            conn = http.client.HTTPSConnection(
+                self.host, self.port, timeout=self.timeout, context=self.context
+            )
+        else:
+            conn = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+        try:
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            to_sign = {"Host": urlsplit(self.origin).netloc, **(headers or {})}
+            digest = payload_hash if payload_hash is not None else hashlib.sha256(body or b"").hexdigest()
+            signed = sign(method, path, to_sign, digest, self.auth, stamp)
+            conn.request(method, path, body=body, headers=signed)
+            with conn.getresponse() as reply:
+                if reply.status not in ok:
+                    raise Refused(
+                        "endpoint %s returned HTTP %d for %s" % (self.side.upper(), reply.status, method)
+                    )
+                yield reply
+        except (http.client.HTTPException, OSError, ValueError):
+            raise Refused("could not complete %s on endpoint %s" % (method, self.side.upper())) from None
+        finally:
+            conn.close()
+
+
+def read_limited(reply, limit):
+    data = reply.read(limit + 1)
+    need(len(data) <= limit, "response exceeded the byte limit")
+    size = reply.getheader("Content-Length")
+    if size is not None:
+        need(str(len(data)) == size, "incomplete response")
+    return data
+
+
+def health(args, nodes, reasons, metrics):
+    result = dict(schema=1, tool=TOOL, healthy=not reasons, nodes=nodes, reasons=reasons, metrics=metrics)
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+    elif args.prometheus:
+        print(TOOL + "_healthy", int(not reasons))
+        for name, up in nodes.items():
+            print('%s_node_up{node="%s"} %d' % (TOOL, name, up))
+        for reason in reasons:
+            print('%s_fault{reason="%s"} 1' % (TOOL, reason))
+        for name, value in metrics.items():
+            print(TOOL + "_" + name, value)
+    elif reasons:
+        print("DEGRADED " + ", ".join(reasons))
+    else:
+        print("HEALTHY")
+    return int(bool(reasons))
+
+
+def options(description, source, dest):
+    parser = argparse.ArgumentParser(description=description, allow_abbrev=False)
+    parser.add_argument("--version", action="version", version="%(prog)s " + VERSION)
+    commands = parser.add_subparsers(dest="cmd", required=True)
+    for name, label in (
+        ("plan", "review the proposed changes and get the approval hash"),
+        ("apply", "recheck and carry out a reviewed plan"),
+        ("verify", "read and verify both copies"),
+        ("check", "report pair health without modifying data"),
+    ):
+        cmd = commands.add_parser(name, description=label, help=label, allow_abbrev=False)
+        cmd.add_argument("source", help=source)
+        cmd.add_argument("target", help=dest)
+        cmd.add_argument(
+            "--timeout", type=int, default=300, help="whole operation deadline in seconds (default 300)"
+        )
+        cmd.add_argument("--ca-file", help="PEM trust roots for both HTTPS endpoints")
+        cmd.add_argument(
+            "--allow-http", action="store_true", help="allow cleartext HTTP on an isolated test network"
+        )
+        if name == "apply":
+            cmd.add_argument("--approve", required=True, help="SHA-256 from a reviewed plan")
+        if name in ("check", "plan"):
+            output = cmd.add_mutually_exclusive_group()
+            output.add_argument("--json", action="store_true")
+            if name == "check":
+                output.add_argument("--prometheus", action="store_true")
+        limits(cmd, name)
+    args = parser.parse_args()
+    if not 1 <= args.timeout <= 86400:
+        raise Usage("--timeout must be between 1 and 86400")
+    if args.cmd == "apply" and not re.fullmatch("[a-f0-9]{64}", args.approve):
+        raise Usage("expected the full 64-character lowercase approval hash")
+    return args
+
+
+def main():
+    os.umask(0o077)
+    args = None
+    try:
+        args = parse_arguments()
+        signal.signal(signal.SIGALRM, expired)
+        signal.alarm(args.timeout)
+        try:
+            context = ssl.create_default_context(cafile=args.ca_file)
+        except (ValueError, OSError):
+            raise Usage("unable to load TLS trust roots") from None
+        a = Endpoint(args.source, "a", args, context)
+        b = Endpoint(args.target, "b", args, context)
+        if (a.host.rstrip("."), a.port) == (b.host.rstrip("."), b.port):
+            raise Usage("use two distinct service endpoints")
+        return perform(args, a, b)
+    except Usage as error:
+        print(TOOL + ":", error, file=sys.stderr)
+        return 2
+    except Deadline:
+        if args and args.cmd == "check":
+            return health(args, dict(a=False, b=False), ["timeout"], {})
+        print(TOOL + ": deadline exceeded. Inspect both endpoints before retrying.", file=sys.stderr)
+    except Refused as error:
+        print(TOOL + ":", error, file=sys.stderr)
+    except (OSError, ValueError, RecursionError, OverflowError):
+        print(TOOL + ": could not validate the response or complete local I/O", file=sys.stderr)
+    except KeyboardInterrupt:
+        print(TOOL + ": interrupted. Review a fresh plan before retrying.", file=sys.stderr)
+    finally:
+        signal.alarm(0)
+    return 1
+
+
+NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
+OBJECT_HEADERS = {
+    "cache-control",
+    "content-disposition",
+    "content-encoding",
+    "content-language",
+    "content-type",
+    "expires",
+}
+MAX_SINGLE = 5 << 30
+
+
+def credentials(side):
+    prefix = TOOL.upper() + "_" + side.upper() + "_"
+    access = os.getenv(prefix + "ACCESS_KEY_ID", "")
+    secret = os.getenv(prefix + "SECRET_ACCESS_KEY", "")
+    session = os.getenv(prefix + "SESSION_TOKEN")
+    region = os.getenv(prefix + "REGION", "us-east-1")
+    if not (re.fullmatch(r"[A-Za-z0-9_+=.@-]{1,256}", access) and re.fullmatch(r"[!-~]{1,1024}", secret)):
+        raise Usage("provide " + prefix + "ACCESS_KEY_ID and " + prefix + "SECRET_ACCESS_KEY")
+    if session is not None and not re.fullmatch(r"[!-~]{1,16384}", session):
+        raise Usage("invalid session token for " + side.upper())
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", region):
+        raise Usage("invalid region for " + side.upper())
+    return access, secret, session, region
+
+
+def sign(method, uri, headers, payload_hash, creds, stamp):
+    """SigV4 for path-style S3. Sign exactly the URI sent on the wire."""
+    access, secret, session, region = creds
+    values = {key.lower(): value for key, value in headers.items()}
+    values.update({"x-amz-date": stamp, "x-amz-content-sha256": payload_hash})
+    if session:
+        values["x-amz-security-token"] = session
+    names = sorted(values)
+    signed = ";".join(names)
+    fields = "".join(name + ":" + " ".join(values[name].split()) + "\n" for name in names)
+    path, _, query = uri.partition("?")
+    request = "\n".join([method, path, query, fields, signed, payload_hash])
+    date = stamp[:8]
+    scope = date + "/" + region + "/s3/aws4_request"
+    algorithm = "AWS4-HMAC-SHA256"
+    text = "\n".join([algorithm, stamp, scope, hashlib.sha256(request.encode()).hexdigest()])
+    key = ("AWS4" + secret).encode()
+    for item in (date, region, "s3", "aws4_request"):
+        key = hmac.digest(key, item.encode(), "sha256")
+    signature = hmac.digest(key, text.encode(), "sha256").hex()
+    values["authorization"] = (
+        f"{algorithm} Credential={access}/{scope}, SignedHeaders={signed}, Signature={signature}"
+    )
+    return values
+
+
+def limits(cmd, name):
+    cmd.add_argument("--prefix", default="", help="match the same exact key prefix on both sides")
+    cmd.add_argument("--max-objects", type=int, default=1000, help="maximum keys per side (default 1000)")
+    cmd.add_argument(
+        "--max-bytes", type=int, default=1 << 30, help="maximum payload per side (default 1 GiB)"
+    )
+    cmd.add_argument("--page-size", type=int, default=100, help="keys per listing page (default 100)")
+    if name == "apply":
+        cmd.add_argument(
+            "--conditional-writes",
+            action="store_true",
+            required=True,
+            help="confirm B enforces If-None-Match: * on PutObject",
+        )
+
+
+def valid_key(name):
+    return (
+        len(name.encode("utf-8")) <= 1024
+        and "\\" not in name
+        and all(c.isprintable() for c in name)
+        and not any(part in (".", "..") for part in name.split("/"))
+    )
+
+
+def parse_arguments():
+    args = options(__doc__, "https://source.example.org/bucket", "https://standby.example.org/bucket")
+    if not (
+        1 <= args.max_objects <= 100000 and 0 <= args.max_bytes <= 1 << 40 and 1 <= args.page_size <= 1000
+    ):
+        raise Usage("use 1–100000 objects, a 0–1 TiB byte limit and 1–1000 keys per page")
+    if not valid_key(args.prefix):
+        raise Usage("invalid key prefix")
+    return args
+
+
+def xml_field(node, name, optional=False):
+    tags = node.findall(name)
+    if not tags and optional:
+        return None
+    need(len(tags) == 1 and len(tags[0]) == 0, "missing or repeated listing field")
+    return tags[0].text or ""
+
+
+def decode_name(value):
+    need(not re.search(r"%(?![0-9a-fA-F]{2})", value), "invalid percent escape")
+    try:
+        return unquote_to_bytes(value).decode("utf-8")
+    except UnicodeError:
+        raise Invalid("invalid UTF-8 in object listing") from None
+
+
+def parse_listing(raw, bucket, prefix, limit):
+    # Refuse DTDs, entity declarations, unsupported encodings and mixed namespaces.
+    need(not re.search(rb"<!|\\x00", raw) and b"\0" not in raw, "invalid listing declaration")
+    try:
+        root = ET.fromstring(raw.decode("utf-8"))
+    except (ET.ParseError, ValueError):
+        raise Invalid("invalid ListObjectsV2 XML") from None
+    if root.tag == NS + "ListBucketResult":
+        for node in root.iter():
+            need(node.tag.startswith(NS), "unexpected listing namespace")
+            node.tag = node.tag[len(NS) :]
+    need(
+        root.tag == "ListBucketResult" and xml_field(root, "Name") == bucket,
+        "unexpected bucket in listing",
+    )
+    need(xml_field(root, "EncodingType") == "url", "expected URL-encoded keys")
+    need(decode_name(xml_field(root, "Prefix", True) or "") == prefix, "unexpected listing prefix")
+    more = xml_field(root, "IsTruncated")
+    need(more in ("false", "true") and root.find("CommonPrefixes") is None, "ambiguous listing")
+    rows = root.findall("Contents")
+    need(
+        xml_field(root, "KeyCount") == str(len(rows)) and len(rows) <= limit, "inconsistent listing size"
+    )
+    values = {}
+    for row in rows:
+        key = decode_name(xml_field(row, "Key"))
+        size = xml_field(row, "Size")
+        etag = xml_field(row, "ETag")
+        need(
+            key and valid_key(key) and key.startswith(prefix) and key not in values,
+            "unsafe or repeated key",
+        )
+        need(
+            re.fullmatch("[0-9]{1,14}", size) and int(size) <= MAX_SINGLE,
+            "invalid size or object over 5 GiB",
+        )
+        need(
+            re.fullmatch(r'"[!#-~]{1,256}"', etag) and "\\" not in etag,
+            "missing or malformed opaque ETag",
+        )
+        values[key] = dict(size=int(size), etag=etag)
+    token = xml_field(root, "NextContinuationToken", True)
+    if more == "true":
+        need(
+            values and token and len(token) <= 8192 and token.isprintable(),
+            "truncated listing without progress",
+        )
+    else:
+        need(token is None, "unexpected continuation token")
+    return values, token
+
+
+def object_headers(reply):
+    output = {}
+    for name, value in reply.getheaders():
+        name = name.lower()
+        if name in OBJECT_HEADERS or name.startswith("x-amz-meta-"):
+            need(
+                re.fullmatch("[a-z0-9._-]{1,160}", name)
+                and name not in output
+                and re.fullmatch("[ -~]{0,8192}", value),
+                "unsupported or repeated metadata header",
+            )
+            output[name] = value
+    output.setdefault("content-type", "application/octet-stream")
+    return output
+
+
+class Bucket:
+    def __init__(self, client, args):
+        self.client = client
+        self.args = args
+        self.bucket = client.path[1:]
+        if (
+            not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", self.bucket)
+            or ".." in self.bucket
+            or re.fullmatch(r"(?:[0-9]+\.){3}[0-9]+", self.bucket)
+        ):
+            raise Usage("expected a path-style endpoint and a lowercase bucket name")
+        self.url = client.origin + client.path
+        self.entries = {}
+        self.data = {}
+
+    def path(self, key):
+        return "/" + self.bucket + "/" + quote(key, safe="/")
+
+    def listing(self):
+        entries = {}
+        seen = set()
+        query = {"encoding-type": "url", "list-type": "2", "max-keys": str(self.args.page_size)}
+        if self.args.prefix:
+            query["prefix"] = self.args.prefix
+        while True:
+            params = "&".join(k + "=" + quote(v, safe="") for k, v in sorted(query.items()))
+            with self.client.request("GET", "/" + self.bucket + "?" + params) as reply:
+                raw = read_limited(reply, 8 << 20)
+            rows, token = parse_listing(raw, self.bucket, self.args.prefix, self.args.page_size)
+            need(not rows.keys() & entries.keys(), "repeated key across listing pages")
+            entries.update(rows)
+            need(len(entries) <= self.args.max_objects, "listing exceeds --max-objects")
+            if token is None:
+                break
+            need(token not in seen, "listing cursor repeated")
+            seen.add(token)
+            query["continuation-token"] = token
+        need(
+            sum(v["size"] for v in entries.values()) <= self.args.max_bytes, "listing exceeds --max-bytes"
+        )
+        return entries
+
+    def read(self, key, entry, output=None):
+        with self.client.request("GET", self.path(key), {"If-Match": entry["etag"]}) as reply:
+            need(reply.getheader("ETag") == entry["etag"], "object changed after listing")
+            left = entry["size"]
+            need(reply.getheader("Content-Length", str(left)) == str(left), "unexpected payload size")
+            sha = hashlib.sha256()
+            while True:
+                block = reply.read(min(left + 1, 1 << 20))
+                if not block:
+                    break
+                left -= len(block)
+                need(left >= 0, "payload larger than listing")
+                sha.update(block)
+                if output is not None:
+                    output.write(block)
+            need(left == 0, "incomplete object body")
+            encoded = reply.getheader("x-amz-checksum-sha256")
+            if encoded and reply.getheader("x-amz-checksum-type") != "COMPOSITE":
+                need(encoded == base64.b64encode(sha.digest()).decode(), "incorrect object checksum")
+            return dict(sha256=sha.hexdigest(), headers=object_headers(reply))
+
+    def scan(self, stage=None):
+        for key, entry in self.entries.items():
+            if stage is not None and key in stage:
+                with stage[key].open("xb") as out:
+                    self.data[key] = self.read(key, entry, out)
+            else:
+                self.data[key] = self.read(key, entry)
+
+    def unchanged(self):
+        need(self.listing() == self.entries, "listing changed. Review another plan")
+
+    def upload(self, key, entry, info, file):
+        digest = info["sha256"]
+        checksum = base64.b64encode(bytes.fromhex(digest)).decode()
+        headers = {
+            **info["headers"],
+            "If-None-Match": "*",
+            "Content-Length": str(entry["size"]),
+            "x-amz-checksum-sha256": checksum,
+        }
+        with file.open("rb") as body:
+            with self.client.request(
+                "PUT", self.path(key), headers, body, payload_hash=digest
+            ) as response:
+                need(
+                    response.getheader("x-amz-checksum-sha256", checksum) == checksum,
+                    "PUT checksum mismatch",
+                )
+
+
+def compare(a, b, args):
+    changes = []
+    counts = dict(create=0, retain=0, conflict=0)
+    for key in sorted(a.entries.keys() | b.entries.keys()):
+        if key not in a.entries:
+            action = "retain"
+        elif key not in b.entries:
+            action = "create"
+        elif a.data[key] != b.data[key]:
+            action = "conflict"
+        else:
+            continue
+        counts[action] += 1
+        entry = a.entries.get(key) or b.entries[key]
+        info = a.data.get(key) or b.data[key]
+        changes.append(
+            dict(
+                key=key,
+                action=action,
+                size=entry["size"],
+                sha256=info["sha256"],
+                metadata_sha256=approval(info["headers"]),
+            )
+        )
+        if action == "conflict":
+            changes[-1].update(
+                target_sha256=b.data[key]["sha256"],
+                target_metadata_sha256=approval(b.data[key]["headers"]),
+            )
+    metrics = dict(
+        source_objects=len(a.entries),
+        target_objects=len(b.entries),
+        source_bytes=sum(x["size"] for x in a.entries.values()),
+        pending_objects=counts["create"],
+        retained_objects=counts["retain"],
+        conflicting_objects=counts["conflict"],
+    )
+    plan = dict(
+        schema=1,
+        tool=TOOL,
+        source=a.url,
+        target=b.url,
+        prefix=args.prefix,
+        metrics=metrics,
+        blocked=counts["conflict"] > 0,
+        changes=changes,
+    )
+    if not plan["blocked"]:
+        plan["approval"] = approval([plan, a.entries, a.data, b.entries, b.data])
+    return plan
+
+
+def scan(args, a, b, stage):
+    reasons = []
+    nodes = {"a": False, "b": False}
+    for db, label in ((a, "source"), (b, "target")):
+        try:
+            db.entries = db.listing()
+            nodes[db.client.side] = True
+        except Refused as e:
+            if args.cmd != "check":
+                raise
+            reasons.append(label + ("_invalid" if isinstance(e, Invalid) else "_unavailable"))
+    if reasons:
+        return health(args, nodes, reasons, {})
+    missing = sorted(a.entries.keys() - b.entries.keys())
+    if args.cmd in ("plan", "apply"):
+        need(len(b.entries) + len(missing) <= args.max_objects, "projected target exceeds --max-objects")
+        total = sum(v["size"] for v in b.entries.values()) + sum(a.entries[k]["size"] for k in missing)
+        need(total <= args.max_bytes, "projected target exceeds --max-bytes")
+    files = {key: stage / str(i) for i, key in enumerate(missing)} if stage else {}
+    for db, label in ((a, "source"), (b, "target")):
+        try:
+            db.scan(files if db is a else None)
+            db.unchanged()
+        except Refused as e:
+            if args.cmd != "check":
+                raise
+            reasons.append(label + ("_invalid" if isinstance(e, Invalid) else "_unavailable"))
+            return health(args, nodes, reasons, {})
+    p = compare(a, b, args)
+    metrics = p["metrics"]
+    if args.cmd == "check":
+        faults = [k for k in ("conflicting_objects", "pending_objects", "retained_objects") if metrics[k]]
+        return health(args, nodes, faults, metrics)
+    if args.cmd == "plan":
+        if args.json:
+            print(json.dumps(p, sort_keys=True))
+        else:
+            print(a.url, "->", b.url, "prefix", json.dumps(args.prefix))
+            for row in p["changes"]:
+                print(row["action"], json.dumps(row["key"]), row["size"], "bytes", row["sha256"])
+            if p["blocked"]:
+                print("BLOCKED. Existing objects or metadata differ. Choose a separate archive.")
+            else:
+                print("Approval", p["approval"])
+        return int(p["blocked"])
+    if args.cmd == "verify":
+        if p["changes"]:
+            raise Refused("objects or headers differ. Inspect a plan")
+        print("Verified %d objects and their selected metadata" % len(a.entries))
+        return 0
+    if p["blocked"] or args.approve != p["approval"]:
+        raise Refused("conflicting objects or expired plan. No transfer started")
+    if missing:
+        a.unchanged()
+        b.unchanged()
+        for key in missing:
+            b.upload(key, a.entries[key], a.data[key], files[key])
+        after = b.listing()
+        need(after.keys() == a.entries.keys() | b.entries.keys(), "target keys changed during upload")
+        for key, entry in after.items():
+            expected = b.data[key] if key in b.data else a.data[key]
+            need(b.read(key, entry) == expected, "target content or metadata differs after upload")
+        need(after == b.listing(), "target changed during verification")
+        a.unchanged()
+    print(
+        "Added %d, retained %d. Verified the target bytes." % (len(missing), metrics["retained_objects"])
+    )
+    return 0
+
+
+def perform(args, src, dst):
+    a, b = Bucket(src, args), Bucket(dst, args)
+    if args.cmd == "apply":
+        with tempfile.TemporaryDirectory() as directory:
+            return scan(args, a, b, Path(directory))
+    return scan(args, a, b, None)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

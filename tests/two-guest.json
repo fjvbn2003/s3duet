@@ -1,0 +1,58 @@
+{
+  "guests": 2,
+  "hosts": "Rocky Linux 9.8, separate KubeVirt workers, rootless Podman",
+  "image": "docker.io/rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c",
+  "observed_at": "2026-12-14T18:21:21+00:00",
+  "result": {
+    "checked_custom_metadata": true,
+    "checked_non_ascii_and_literal_escapes": true,
+    "conditional_put_rejected": 412,
+    "conflicted": {
+      "healthy": false,
+      "metrics": {
+        "conflicting_objects": 1,
+        "pending_objects": 1,
+        "retained_objects": 1,
+        "source_bytes": 1280020,
+        "source_objects": 5,
+        "target_objects": 5
+      },
+      "nodes": {
+        "a": true,
+        "b": true
+      },
+      "reasons": [
+        "conflicting_objects",
+        "pending_objects",
+        "retained_objects"
+      ],
+      "schema": 1,
+      "tool": "s3duet"
+    },
+    "etag_mismatch_rejected": 412,
+    "page_size": 2,
+    "retained_deleted_source_object": true,
+    "stale_plan_no_writes": true,
+    "unrelated_create_blocked": true,
+    "verified": {
+      "healthy": true,
+      "metrics": {
+        "conflicting_objects": 0,
+        "pending_objects": 0,
+        "retained_objects": 0,
+        "source_bytes": 1280016,
+        "source_objects": 5,
+        "target_objects": 5
+      },
+      "nodes": {
+        "a": true,
+        "b": true
+      },
+      "reasons": [],
+      "schema": 1,
+      "tool": "s3duet"
+    },
+    "verified_keys": 5
+  },
+  "source_sha256": "a2a564674c723f025fe1ddaaf2a1baccc62d657b703a6f7f3e04ebb6b8533e61"
+}

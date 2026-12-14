@@ -1,0 +1,85 @@
+# s3duet
+
+[English](README.md) · [CI](https://github.com/fjvbn2003/s3duet/actions/workflows/ci.yml) · [두 VM 실측](tests/two-guest.json) · [기여 방법](CONTRIBUTING.ko.md) · [브랜치 정책](BRANCHING.md) · [보안](SECURITY.md)
+
+**두 번째 S3 보관소에서 누락된 객체만 채우고 이미 존재하는 키는 보존합니다.**
+
+날짜별 내보내기, 고정된 배포 파일처럼 한 번 쓴 키를 변경하지 않는 용도에 적합합니다.
+두 서비스에서 지정한 접두사의 실제 내용을 읽어 대조하고, 검토한 계획으로 누락분만 추가합니다.
+A에서 지워도 B의 사본은 남습니다. Linux와 macOS에서 Python 3.9 이상과
+[실행 파일 하나](bin/s3duet)로 사용할 수 있습니다.
+
+## 체험하기
+
+```sh
+make lint test
+make integration
+```
+
+첫 명령은 로컬 HTTP 서버와 AWS Signature Version 4 기준값을 사용합니다.
+두 번째 명령은 Docker 또는 `RUNTIME=podman`으로 루프백에 RustFS 두 대를 띄웁니다.
+여러 페이지의 목록, 한글, 공백, 더하기 기호, 퍼센트 문자, 빈 객체, 메타데이터,
+검토 후 변경과 동시 쓰기를 시험합니다. [VM 두 대에서 재현한 결과](tests/two-guest.json)도 확인하세요.
+
+## 접두사 하나를 복사하기
+
+`S3DUET_A_ACCESS_KEY_ID`와 `S3DUET_A_SECRET_ACCESS_KEY`를 환경으로 주입합니다.
+임시 자격 증명에는 `S3DUET_A_SESSION_TOKEN`을 추가하고 `S3DUET_A_REGION`으로
+리전을 설정합니다. 기본 리전은 `us-east-1`입니다. B에는 `S3DUET_B_`로 시작하는
+별도 값을 설정하세요. 공용 AWS 프로필을 읽지 않습니다. 양쪽에는 지정한 접두사에 한해
+목록과 읽기 권한을 주고, 승인된 반영 시점에만 B에 쓰기 권한을 부여합니다.
+
+```sh
+src=https://store-a.example.org/daily-export
+dst=https://store-b.example.org/safe-copy
+bin/s3duet plan "$src" "$dst" --prefix '2026/12/' --json
+```
+
+양쪽 주소, 키 이름, 바이트 수, SHA-256과 접두사를 검토합니다. 접두사를 생략하면 전체 버킷이
+대상입니다. 계획에는 키와 해시가 들어 있으므로 접근을 제한하세요.
+
+| 표시 | 동작 |
+| --- | --- |
+| `create` | `If-None-Match: *` 조건으로 누락된 키만 추가 |
+| `retain` | B에만 있는 키를 그대로 두고 차이 보고 |
+| `conflict` | 내용이나 비교 대상 헤더가 다르면 전체 전송 차단 |
+| 표시 없음 | 양쪽이 같아 복사가 필요 없음 |
+
+B의 임시 버킷에서 [조건부 쓰기](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)를
+먼저 검증하세요. 기존 키에 대한 조건부 PUT이 실패하고 원래 본문이 남아야 합니다.
+가능하면 버킷 정책으로 조건을 강제하세요. `--conditional-writes`는 이 동작을 확인했다는 표시입니다.
+서버가 조건을 무시하면 동시에 쓴 객체를 덮어쓸 수 있습니다. 다른 쓰기를 중지한 뒤
+검토한 승인값을 `REVIEWED_PLAN`에 지정합니다.
+
+```sh
+bin/s3duet apply "$src" "$dst" --prefix '2026/12/' --conditional-writes --approve "$REVIEWED_PLAN"
+bin/s3duet verify "$src" "$dst" --prefix '2026/12/'
+bin/s3duet check "$src" "$dst" --prefix '2026/12/' --prometheus
+```
+
+승인값은 두 목록과 내용 해시를 반영합니다. 적용 시 계획을 다시 만들고 누락된 본문을
+비공개 임시 디렉터리에 저장합니다. 목록을 다시 확인하고 전송한 뒤 대상에서 읽어 대조합니다.
+목록 변경, 조건 실패 또는 응답 유실이 생기면 중지합니다. 앞서 복사한 객체는 남을 수 있으므로
+계획을 다시 검토하세요. 승인값은 다시 계산할 수 있으므로 쓰기 권한을 별도로 관리하세요.
+
+## 검증 범위와 한도
+
+- 경로 방식 HTTPS와 [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)를
+  사용합니다. GET 조건에는 ETag를, 본문 비교에는 전체 SHA-256을 사용합니다.
+  리디렉션과 점 경로처럼 모호한 이름을 거부합니다. 두 서버가 이름을 정확히 보존해야 합니다.
+- 콘텐츠 유형·인코딩·언어·표시 방식, 캐시 정책과 만료, 지원하는 ASCII `x-amz-meta-*`를 비교합니다.
+  태그, ACL, 객체 잠금 설정, 과거 버전과 삭제 표시는 복사하지 않습니다. 삭제 표시 뒤에는 과거 버전이
+  숨겨져 있을 수 있습니다. 암호화, 보존 정책, 스토리지 클래스와 접근 권한은 B에 별도로 구성하세요.
+- `check`도 양쪽 본문 전체를 읽습니다. `--json`, `--prometheus`에는 키 이름이나 인증 정보를
+  출력하지 않습니다. B에만 남은 객체가 있으면 반영 성공 후에도 `verify`와 `check`는 차이를 보고합니다.
+  종료 코드 0은 성공, 1은 차이 또는 실행 오류, 2는 인자나 설정 오류입니다.
+- 기본 한도는 한쪽당 객체 1,000개, 1 GiB, 페이지당 100개, 명령당 300초입니다.
+  `--max-objects`, `--max-bytes`, `--page-size`, `--timeout`으로 조정합니다.
+  객체 하나당 최대 5 GiB의 단일 PUT을 사용합니다. 누락된 객체를 저장할 공간과 반복 읽기 비용을 고려하세요.
+- 사설 인증서는 `--ca-file`로 지정합니다. 루프백 IP 이외의 평문 HTTP는 격리 시험용
+  `--allow-http`가 필요합니다.
+
+실제 시험은 RustFS 1.0.7에서 수행했습니다. 사용 중인 서비스에서 호환성을 먼저 검증하세요.
+여러 시점의 관측을 합치므로 일관된 복구 시점이 필요하면 쓰기를 멈추세요.
+별도 백업과 신뢰할 수 있는 업무 해시를 보관하고 원래 쓰기 경로를 차단한 뒤 B를 검증합니다.
+자동 승격이나 삭제, 트래픽 전환은 없습니다.
