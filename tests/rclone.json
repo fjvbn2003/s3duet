@@ -1,0 +1,76 @@
+{
+  "date_utc": "2026-12-15",
+  "observed": {
+    "Ubuntu-amd64": {
+      "approved_retry": true,
+      "image": "docker.io/rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c",
+      "rclone": "rclone v1.60.1-DEV",
+      "results": {
+        "copy": {
+          "added_missing": true,
+          "existing_replaced": true,
+          "retained_extra": true,
+          "success": true
+        },
+        "duet": {
+          "added_missing": false,
+          "existing_replaced": false,
+          "retained_extra": true,
+          "success": false
+        },
+        "immutable": {
+          "added_missing": true,
+          "existing_replaced": false,
+          "retained_extra": true,
+          "success": false
+        },
+        "sync": {
+          "added_missing": true,
+          "existing_replaced": true,
+          "retained_extra": false,
+          "success": true
+        }
+      },
+      "schema": 1
+    },
+    "macOS-arm64": {
+      "approved_retry": true,
+      "image": "docker.io/rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c",
+      "rclone": "rclone v1.75.1",
+      "results": {
+        "copy": {
+          "added_missing": true,
+          "existing_replaced": true,
+          "retained_extra": true,
+          "success": true
+        },
+        "duet": {
+          "added_missing": false,
+          "existing_replaced": false,
+          "retained_extra": true,
+          "success": false
+        },
+        "immutable": {
+          "added_missing": true,
+          "existing_replaced": false,
+          "retained_extra": true,
+          "success": false
+        },
+        "sync": {
+          "added_missing": true,
+          "existing_replaced": true,
+          "retained_extra": false,
+          "success": true
+        }
+      },
+      "schema": 1
+    }
+  },
+  "schema": 1,
+  "sha256": {
+    "bin/s3duet": "02205519ee6598e3d0b6c2b7a6c4fab4b4003eef6fd1f4c6bb8e8a022f7c21d2",
+    "tests/compare_rclone.py": "91683176d91bb9ebcfef4d52398fa8d7d0596c2412556a7a1cd5b858b92a52a9",
+    "tests/integration.py": "0873ae5e21df964d461b5695237622441fc03697c8487676e0b1e510191c2e54",
+    "tests/runtime.py": "470c3e544f4cd738c3ae4791089721aca7e812e820d68d8209191a696865b20e"
+  }
+}

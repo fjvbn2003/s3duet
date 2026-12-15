@@ -12,6 +12,32 @@ objects after review. A deletion on A leaves the copy on B intact.
 [bin/s3duet](bin/s3duet) is a single Python 3.9+ file for Linux and macOS.
 No daemon, SDK or cloud credentials on the command line.
 
+## Which copy policy do you need?
+
+We ran the same three-key fixture against two disposable RustFS stores.
+A has a new object. B has an extra object. The shared key has different
+bytes and lengths on the two sides. Each mode started with a fresh prefix.
+
+| Operation | Replaced existing | Kept B-only | Added new key | Result |
+| --- | --- | --- | --- | --- |
+| [rclone copy](https://rclone.org/commands/rclone_copy/) | Yes | Yes | Yes | Completed |
+| [rclone sync](https://rclone.org/commands/rclone_sync/) | Yes | No | Yes | Completed |
+| [rclone copy --immutable](https://rclone.org/docs/#immutable) | No | Yes | Yes | Reported conflict |
+| s3duet with the earlier approval | No | Yes | No | Blocked before transfer |
+
+For large or mutable transfers, start with rclone. Its immutable mode can
+protect existing keys while other work proceeds. Choose s3duet when a
+known conflict anywhere in the reviewed prefix must stop the whole batch
+before it starts. An interruption **during** an upload can still leave a
+partial copy. After reconciling the conflict and approving a fresh plan,
+only the missing key was added.
+
+[Observed results and versions](tests/rclone.json) · [Reproducible fixture](tests/compare_rclone.py).
+Run `make compare` with Docker or Podman and rclone. The fixture supplies
+only generated loopback endpoints and credentials. It never reads an
+existing rclone configuration. The observations apply to these versions
+and inputs. They are not a performance or atomicity guarantee.
+
 ## Try it offline or with two real stores
 
 ```sh

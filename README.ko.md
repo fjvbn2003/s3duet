@@ -9,6 +9,28 @@
 A에서 지워도 B의 사본은 남습니다. Linux와 macOS에서 Python 3.9 이상과
 [실행 파일 하나](bin/s3duet)로 사용할 수 있습니다.
 
+## rclone과 어떤 차이가 있나요?
+
+격리된 RustFS 두 대에 방식별로 새 접두사를 만들었습니다. A에는 새 객체가,
+B에는 보관 중인 객체가 하나씩 있고, 양쪽에 있는 키는 내용과 크기가 다릅니다.
+
+| 명령 | 기존 객체 교체 | B 전용 객체 보존 | 새 객체 추가 | 결과 |
+| --- | --- | --- | --- | --- |
+| [rclone copy](https://rclone.org/commands/rclone_copy/) | 예 | 예 | 예 | 완료 |
+| [rclone sync](https://rclone.org/commands/rclone_sync/) | 예 | 아니요 | 예 | 완료 |
+| [rclone copy --immutable](https://rclone.org/docs/#immutable) | 아니요 | 예 | 예 | 충돌 보고 |
+| s3duet에서 이전 승인값 사용 | 아니요 | 예 | 아니요 | 전송 전 차단 |
+
+대용량이나 자주 바뀌는 파일에는 rclone부터 검토하세요. 기존 키를 보호하며
+다른 복사를 진행할 수도 있습니다. 반대로 한 건이라도 충돌하면 검토한 범위
+전체를 멈춰야 할 때는 s3duet을 고려하세요. 충돌을 정리하고 새로 승인하자
+누락된 키만 복사됐습니다. 업로드 도중 중단되면 일부만 반영될 수 있습니다.
+
+[실측값과 버전](tests/rclone.json) · [재현 코드](tests/compare_rclone.py).
+Docker 또는 Podman과 rclone이 있으면 `make compare`로 재현할 수 있습니다.
+테스트 전용 로컬 주소와 새 인증 정보만 사용합니다. 이 시험은 지정한 버전과
+입력에 한정되며, 처리량이나 원자적 적용을 보장하지 않습니다.
+
 ## 체험하기
 
 ```sh
