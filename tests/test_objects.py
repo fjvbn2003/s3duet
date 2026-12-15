@@ -309,3 +309,71 @@ class Objects(unittest.TestCase):
         command("plan", self.a.url, self.a.url, env=CREDS, status=2)
         command("plan", self.a.url, "http://example.invalid/bucket", env=CREDS, status=2)
         self.assertEqual(self.a.reads + self.b.writes, [])
+
+    def test_standby_audit_needs_no_source_and_includes_retained_objects(self):
+        self.b.objects["logs/keep"] = b"keep"
+        self.b.objects["outside"] = b"ignore"
+        p = self.plan("--prefix", "logs/", "--page-size", "1")
+        self.assertNotEqual(p["standby_sha256"], p["approval"])
+        self.apply(p["approval"], "--prefix", "logs/")
+        self.assertEqual(self.plan("--prefix", "logs/")["standby_sha256"], p["standby_sha256"])
+        offline = {k: v for k, v in CREDS.items() if k.startswith("S3DUET_B_")}
+
+        def inspect(status=0, prefix="logs/"):
+            return report(
+                "audit",
+                self.b.url,
+                "--expect-sha256",
+                p["standby_sha256"],
+                "--prefix",
+                prefix,
+                env=offline,
+                status=status,
+            )
+
+        before = (self.a.pages, len(self.a.reads), len(self.b.writes))
+        receipt = inspect()
+        self.assertTrue(receipt["verified"])
+        self.assertEqual(receipt["metrics"], {"objects": 2, "bytes": 9})
+        self.assertNotIn("keep", str(receipt))
+        self.assertNotIn("private-metadata", str(receipt))
+        self.b.objects.pop("outside")
+        self.assertTrue(inspect()["verified"])
+        self.assertFalse(inspect(1, prefix="")["verified"])
+        self.b.metadata = "replaced"
+        self.assertFalse(inspect(1)["verified"])
+        self.b.metadata = "private-metadata"
+        self.b.objects[self.key] = b"other"
+        self.assertFalse(inspect(1)["verified"])
+        self.b.objects[self.key] = b"first"
+        self.b.objects["logs/extra"] = b"more"
+        self.assertFalse(inspect(1)["verified"])
+        self.b.objects.pop("logs/extra")
+        self.b.objects.pop("logs/keep")
+        self.assertFalse(inspect(1)["verified"])
+        self.assertEqual(before, (self.a.pages, len(self.a.reads), len(self.b.writes)))
+
+    def test_audit_detects_equal_loss_and_refuses_invalid_evidence(self):
+        p = self.plan()
+        self.apply(p["approval"])
+        digest = p["standby_sha256"]
+        self.a.objects.clear()
+        self.b.objects.clear()
+        command("verify", *self.args, env=CREDS)
+        self.assertFalse(
+            report("audit", self.b.url, "--expect-sha256", digest, env=CREDS, status=1)["verified"]
+        )
+        other = self.start()
+        other.objects[self.key] = b"first"
+        self.assertFalse(
+            report("audit", other.url, "--expect-sha256", digest, env=CREDS, status=1)["verified"]
+        )
+        other.short = True
+        self.assertFalse(command("audit", other.url, "--expect-sha256", digest, env=CREDS, status=1))
+        for value in ("", "x" * 64, "a" * 63, "f" * 65):
+            command("audit", self.b.url, "--expect-sha256", value, env=CREDS, status=2)
+        command("audit", self.b.url, env=CREDS, status=2)
+
+    def test_a_conflict_yields_no_standby_digest(self):
+        self.b.objects[self.key] = b"conflict"
+        self.assertNotIn("standby_sha256", self.plan(status=1))

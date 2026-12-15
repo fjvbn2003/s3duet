@@ -2,8 +2,18 @@
   "guests": 2,
   "hosts": "Rocky Linux 9.8, separate KubeVirt workers, rootless Podman",
   "image": "docker.io/rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c",
-  "observed_at": "2026-12-14T18:21:21+00:00",
+  "observed_at": "2026-12-14T23:59:17+00:00",
   "result": {
+    "audit_without_source": {
+      "metrics": {
+        "bytes": 1280016,
+        "objects": 5
+      },
+      "schema": 1,
+      "tool": "s3duet",
+      "verified": true
+    },
+    "changed_metadata_rejected": true,
     "checked_custom_metadata": true,
     "checked_non_ascii_and_literal_escapes": true,
     "conditional_put_rejected": 412,
@@ -30,8 +40,10 @@
       "tool": "s3duet"
     },
     "etag_mismatch_rejected": 412,
+    "lost_empty_object_rejected": true,
     "page_size": 2,
     "retained_deleted_source_object": true,
+    "source_stopped": true,
     "stale_plan_no_writes": true,
     "unrelated_create_blocked": true,
     "verified": {
@@ -54,5 +66,6 @@
     },
     "verified_keys": 5
   },
-  "source_sha256": "a2a564674c723f025fe1ddaaf2a1baccc62d657b703a6f7f3e04ebb6b8533e61"
+  "source_sha256": "02205519ee6598e3d0b6c2b7a6c4fab4b4003eef6fd1f4c6bb8e8a022f7c21d2",
+  "transport": "WireGuard"
 }

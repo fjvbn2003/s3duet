@@ -1,6 +1,6 @@
 # s3duet
 
-[한국어](README.ko.md) · [CI](https://github.com/fjvbn2003/s3duet/actions/workflows/ci.yml) · [Two-VM drill](tests/two-guest.json) · [Contribute](CONTRIBUTING.md) · [Branches](BRANCHING.md) · [Security](SECURITY.md)
+[한국어](README.ko.md) · [Interactive drill](https://fjvbn2003.github.io/duet-lab/tools.html?tool=s3duet) · [CI](https://github.com/fjvbn2003/s3duet/actions/workflows/ci.yml) · [Two-VM drill](tests/two-guest.json) · [Contribute](CONTRIBUTING.md) · [Branches](BRANCHING.md) · [Security](SECURITY.md)
 
 **Fill gaps in a second S3 archive without overwriting existing keys.**
 
@@ -70,6 +70,42 @@ then writes and reads back. A changed inventory, a failed conditional PUT
 or a lost response stops the operation. Completed objects can remain.
 Review a fresh plan before resuming. Protect the write credentials
 independently of this reproducible approval value.
+
+## Can you check B after losing A?
+
+Two empty archives can agree after a shared deletion. Capture an independent
+checkpoint **before** a failure. In version 0.2 every unblocked plan includes
+two distinct values. `approval` authorizes the reviewed copy. Save
+`standby_sha256` with the time, B URL, prefix and last acknowledged export
+in a separate, access-controlled record. Keep previous checkpoints. Run
+the audit after applying the plan before accepting a new checkpoint.
+Regenerate plans made with 0.1 before applying them.
+
+If A is offline, use just B's read-only credentials and that saved hash.
+
+```sh
+bin/s3duet audit "$dst" --prefix '2026/12/' \
+  --expect-sha256 "$SAVED_STANDBY_SHA256" --json
+```
+
+The read-only audit lists the prefix, reads each body, checks its exact
+length and SHA-256 and reviews the listing again. The checkpoint covers
+the normalized destination URL, prefix, all expected key names, bytes
+and selected headers, including objects retained only on B. A different
+page size is fine. Unrelated prefixes and vendor-specific ETags are
+outside the hash. Pause writes for the entire audit.
+
+Exit 0 means the selected data matched. A comparison mismatch exits 1
+with `verified: false` in JSON. A read failure can exit 1 without JSON.
+Exit 2 means invalid usage. Require a successful exit and a positive
+result. Never generate a replacement hash from the suspect copy.
+A matching checkpoint cannot establish the fate of later writes, fence A
+or authorize traffic.
+
+In the [two-host drill](tests/two-guest.json) we stopped A's RustFS service.
+With only B's credentials, the tool checked five objects totaling 1,280,016
+bytes over WireGuard. It detected a metadata-only replacement, accepted
+the restored metadata, then detected deletion of a zero-byte object.
 
 ## What verification covers
 

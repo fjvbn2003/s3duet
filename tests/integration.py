@@ -6,6 +6,7 @@ import json
 import runpy
 import secrets
 import time
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -59,7 +60,7 @@ def service(host, access, secret):
     return call
 
 
-def exercise(a, b, seed):
+def exercise(a, b, seed, *, stop_source=None):
     env = {}
     clients = []
     for side, host in (("a", a), ("b", b)):
@@ -142,7 +143,30 @@ def exercise(a, b, seed):
     dst("GET", "data/would-copy", expected=404)
     final = report("check", *args, env=env, status=1)
     assert set(final["reasons"]) == {"conflicting_objects", "pending_objects", "retained_objects"}
+    assert "standby_sha256" not in rejected
+    assert first["standby_sha256"] == pending["standby_sha256"] == keep["standby_sha256"]
+    if stop_source:
+        stop_source()
+    standby = {k: v for k, v in env.items() if k.startswith("S3DUET_B_")}
+
+    def audit(status=0):
+        return report(
+            "audit", *args[1:], "--expect-sha256", pending["standby_sha256"], env=standby, status=status
+        )
+
+    receipt = audit()
+    assert receipt["verified"] and receipt["metrics"]["objects"] == len(values)
+    dst("PUT", "data/space name", b"alpha", {**selected, "x-amz-meta-label": "changed"})
+    assert not audit(1)["verified"]
+    dst("PUT", "data/space name", b"alpha", selected)
+    assert audit()["verified"]
+    dst("DELETE", "data/zero", expected=204)
+    assert not audit(1)["verified"]
     return dict(
+        audit_without_source=receipt,
+        source_stopped=bool(stop_source),
+        changed_metadata_rejected=True,
+        lost_empty_object_rejected=True,
         verified=verified,
         conflicted=final,
         conditional_put_rejected=412,
@@ -161,5 +185,6 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("do not run with optimized Python")
     seed = secrets.token_hex(24)
-    with instance(*settings(seed, "a")) as a, instance(*settings(seed, "b")) as b:
-        print(json.dumps(exercise(a, b, seed), sort_keys=True))
+    with instance(*settings(seed, "b")) as b, ExitStack() as source:
+        a = source.enter_context(instance(*settings(seed, "a")))
+        print(json.dumps(exercise(a, b, seed, stop_source=source.close), sort_keys=True))

@@ -1,6 +1,6 @@
 # s3duet
 
-[English](README.md) · [CI](https://github.com/fjvbn2003/s3duet/actions/workflows/ci.yml) · [두 VM 실측](tests/two-guest.json) · [기여 방법](CONTRIBUTING.ko.md) · [브랜치 정책](BRANCHING.md) · [보안](SECURITY.md)
+[English](README.md) · [실패·복구 데모](https://fjvbn2003.github.io/duet-lab/tools.html?tool=s3duet&lang=ko) · [CI](https://github.com/fjvbn2003/s3duet/actions/workflows/ci.yml) · [두 VM 실측](tests/two-guest.json) · [기여 방법](CONTRIBUTING.ko.md) · [브랜치 정책](BRANCHING.md) · [보안](SECURITY.md)
 
 **두 번째 S3 보관소에서 누락된 객체만 채우고 이미 존재하는 키는 보존합니다.**
 
@@ -61,6 +61,37 @@ bin/s3duet check "$src" "$dst" --prefix '2026/12/' --prometheus
 비공개 임시 디렉터리에 저장합니다. 목록을 다시 확인하고 전송한 뒤 대상에서 읽어 대조합니다.
 목록 변경, 조건 실패 또는 응답 유실이 생기면 중지합니다. 앞서 복사한 객체는 남을 수 있으므로
 계획을 다시 검토하세요. 승인값은 다시 계산할 수 있으므로 쓰기 권한을 별도로 관리하세요.
+
+## A가 사라졌을 때 B만 검사하기
+
+양쪽에서 같은 파일이 지워지면 두 버킷을 비교해도 일치로 나옵니다.
+장애 전에 독립적인 검증값을 남겨 두세요. 0.2부터 충돌 없는 계획에 두 값이
+표시됩니다. `approval`은 검토한 복사를 승인할 때 사용합니다. `standby_sha256`은
+시각, B 주소, 접두사, 마지막 성공 기록과 함께 접근을 제한한 별도 장소에 보관합니다.
+기존 기록을 유지하고, 복사 후 검사를 통과한 값만 새 복구 기준으로 확정하세요.
+0.1에서 만든 계획은 다시 검토해야 합니다.
+
+A가 중단돼도 B의 읽기 전용 인증 정보와 보관한 값으로 확인할 수 있습니다.
+
+```sh
+bin/s3duet audit "$dst" --prefix '2026/12/' \
+  --expect-sha256 "$SAVED_STANDBY_SHA256" --json
+```
+
+읽기 전용 검사는 대상 목록을 읽고 각 본문의 길이와 SHA-256을 확인한 뒤
+목록을 다시 봅니다. 검증값에는 정규화한 B 주소, 접두사, B에만 남긴 객체까지
+포함한 키 이름, 내용과 선택한 헤더가 들어갑니다. 페이지 크기는 바꿔도 됩니다.
+다른 접두사와 스토리지별 ETag는 해시에 포함하지 않습니다. 검사 동안 쓰기를 멈추세요.
+
+일치하면 종료 코드 0, 불일치하면 1과 JSON의 `verified: false`가 나옵니다.
+읽기 실패는 JSON 없이 1로 끝날 수 있습니다. 잘못된 사용은 2입니다.
+성공 코드와 검증 결과를 모두 확인하세요. 의심되는 사본에서 기대값을 다시
+만들지 마세요. 검사 이후의 쓰기, A의 격리, 트래픽 재개 승인은 별도 확인이 필요합니다.
+
+[두 호스트 실험](tests/two-guest.json)에서는 A의 RustFS를 정지한 뒤 B 인증
+정보만으로 WireGuard를 통해 객체 5개, 1,280,016바이트를 확인했습니다.
+메타데이터만 바꾸면 실패했고 원복하면 통과했습니다. 이어서 0바이트 객체
+한 개를 지웠을 때도 불일치를 감지했습니다.
 
 ## 검증 범위와 한도
 

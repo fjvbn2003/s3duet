@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote, unquote_to_bytes, urlsplit
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 TOOL = "s3duet"
 
 
@@ -140,6 +140,18 @@ def health(args, nodes, reasons, metrics):
     return int(bool(reasons))
 
 
+def report_audit(args, actual, **metrics):
+    verified = actual == args.expect_sha256
+    if args.json:
+        result = dict(schema=1, tool=TOOL, verified=verified, metrics=metrics)
+        print(json.dumps(result, sort_keys=True))
+    elif verified:
+        print("Standby matches the reviewed checkpoint.")
+    else:
+        print(TOOL + ": standby differs from the reviewed checkpoint", file=sys.stderr)
+    return 0 if verified else 1
+
+
 def options(description, source, dest):
     parser = argparse.ArgumentParser(description=description, allow_abbrev=False)
     parser.add_argument("--version", action="version", version="%(prog)s " + VERSION)
@@ -148,10 +160,14 @@ def options(description, source, dest):
         ("plan", "review the proposed changes and get the approval hash"),
         ("apply", "recheck and carry out a reviewed plan"),
         ("verify", "read and verify both copies"),
+        ("audit", "check the standby alone against a saved SHA-256 checkpoint"),
         ("check", "report pair health without modifying data"),
     ):
         cmd = commands.add_parser(name, description=label, help=label, allow_abbrev=False)
-        cmd.add_argument("source", help=source)
+        if name == "audit":
+            cmd.add_argument("--expect-sha256", required=True, help="standby_sha256 from a reviewed plan")
+        else:
+            cmd.add_argument("source", help=source)
         cmd.add_argument("target", help=dest)
         cmd.add_argument(
             "--timeout", type=int, default=300, help="whole operation deadline in seconds (default 300)"
@@ -162,7 +178,7 @@ def options(description, source, dest):
         )
         if name == "apply":
             cmd.add_argument("--approve", required=True, help="SHA-256 from a reviewed plan")
-        if name in ("check", "plan"):
+        if name in ("check", "plan", "audit"):
             output = cmd.add_mutually_exclusive_group()
             output.add_argument("--json", action="store_true")
             if name == "check":
@@ -171,6 +187,8 @@ def options(description, source, dest):
     args = parser.parse_args()
     if not 1 <= args.timeout <= 86400:
         raise Usage("--timeout must be between 1 and 86400")
+    if args.cmd == "audit" and not re.fullmatch("[a-f0-9]{64}", args.expect_sha256):
+        raise Usage("expected the full 64-character lowercase standby hash")
     if args.cmd == "apply" and not re.fullmatch("[a-f0-9]{64}", args.approve):
         raise Usage("expected the full 64-character lowercase approval hash")
     return args
@@ -187,6 +205,8 @@ def main():
             context = ssl.create_default_context(cafile=args.ca_file)
         except (ValueError, OSError):
             raise Usage("unable to load TLS trust roots") from None
+        if args.cmd == "audit":
+            return audit(args, Endpoint(args.target, "b", args, context))
         a = Endpoint(args.source, "a", args, context)
         b = Endpoint(args.target, "b", args, context)
         if (a.host.rstrip("."), a.port) == (b.host.rstrip("."), b.port):
@@ -476,6 +496,23 @@ class Bucket:
                 )
 
 
+def checkpoint(url, prefix, objects):
+    # Bind selected content and headers. ETags and pagination can change
+    # when an identical body is uploaded to a different S3 implementation.
+    return approval(["s3duet-standby-v1", url, prefix, objects])
+
+
+def audit(args, target):
+    bucket = Bucket(target, args)
+    bucket.entries = bucket.listing()
+    bucket.scan()
+    bucket.unchanged()
+    digest = checkpoint(bucket.url, args.prefix, bucket.data)
+    return report_audit(
+        args, digest, objects=len(bucket.entries), bytes=sum(v["size"] for v in bucket.entries.values())
+    )
+
+
 def compare(a, b, args):
     changes = []
     counts = dict(create=0, retain=0, conflict=0)
@@ -524,6 +561,8 @@ def compare(a, b, args):
         changes=changes,
     )
     if not plan["blocked"]:
+        # Include retained keys in the expected state of B after the copy.
+        plan["standby_sha256"] = checkpoint(b.url, args.prefix, {**b.data, **a.data})
         plan["approval"] = approval([plan, a.entries, a.data, b.entries, b.data])
     return plan
 
@@ -571,6 +610,7 @@ def scan(args, a, b, stage):
             if p["blocked"]:
                 print("BLOCKED. Existing objects or metadata differ. Choose a separate archive.")
             else:
+                print("Standby SHA-256", p["standby_sha256"])
                 print("Approval", p["approval"])
         return int(p["blocked"])
     if args.cmd == "verify":
