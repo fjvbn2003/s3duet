@@ -1,6 +1,6 @@
 # s3duet
 
-[한국어](README.ko.md) · [Interactive drill](https://fjvbn2003.github.io/duet-lab/tools.html?tool=s3duet) · [CI](https://github.com/fjvbn2003/s3duet/actions/workflows/ci.yml) · [Two-VM drill](tests/two-guest.json) · [Contribute](CONTRIBUTING.md) · [Branches](BRANCHING.md) · [Security](SECURITY.md)
+[한국어](README.ko.md) · [Try locally](#keep-a-conflict-visible) · [Interactive drill](https://fjvbn2003.github.io/duet-lab/tools.html?tool=s3duet) · [Wiki](https://github.com/fjvbn2003/s3duet/wiki) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [CI](https://github.com/fjvbn2003/s3duet/actions/workflows/ci.yml)
 
 **Fill gaps in a second S3 archive without overwriting existing keys.**
 
@@ -11,6 +11,28 @@ objects after review. A deletion on A leaves the copy on B intact.
 
 [bin/s3duet](bin/s3duet) is a single Python 3.9+ file for Linux and macOS.
 No daemon, SDK or cloud credentials on the command line.
+
+## Keep a conflict visible
+
+On `main`, choose **Code → Download ZIP** and open the extracted `s3duet-main` directory. From a clone, use the root of the same branch.
+
+Run the real client against two temporary loopback S3 fixtures with synthetic credentials. Both sides have a different four-byte order. No container or account is needed.
+
+```sh
+python3 -B tests/demo.py
+```
+
+Expected output
+
+```text
+Local S3 fixtures. Same-size conflict blocked the full plan, 0 writes.
+Reviewed only 2026/ in a new plan. Copied and verified 2026/order.
+B kept 2025/order as void. The full plan is still blocked.
+```
+
+A prefix limits what you reviewed. If both years must move together, stop at the conflict and preserve both values.
+
+[See the experiment and alternatives](https://fjvbn2003.github.io/duet-lab/cases/s3duet.html) · [Two-VM drill](tests/two-guest.json)
 
 ## Which copy policy do you need?
 
@@ -162,3 +184,7 @@ Quiesce writers for a consistent recovery point, retain an independent
 backup and compare with trusted application checksums. An operator must
 isolate the original writer and verify B before redirecting traffic.
 There is no automatic promotion, delete or traffic switch.
+
+Use `main` for the local example. The [pre-release kit](https://github.com/fjvbn2003/duet-lab/releases/tag/v0.1.0-rc.1) contains an earlier snapshot with its own instructions.
+
+[Install and roll back](https://github.com/fjvbn2003/duet-lab/blob/main/docs/deployment.md) · [Report a problem or share a trial](https://github.com/fjvbn2003/s3duet/issues/new/choose) · [Branches](BRANCHING.md) · [Security](SECURITY.md)

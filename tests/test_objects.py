@@ -142,25 +142,26 @@ class S3(BaseHTTPRequestHandler):
         self.reply(200, headers={"ETag": etag(body)})
 
 
-class Objects(unittest.TestCase):
-    def start(self):
-        r = ThreadingHTTPServer(("127.0.0.1", 0), S3)
-        r.writes = []
-        r.reads = []
-        r.auth = []
-        r.pages = 0
-        r.xml = r.redirect = None
-        r.race = r.changing = r.corrupt = r.short = r.condition_fail = r.checksum = False
-        r.metadata = "private-metadata"
-        r.objects = {}
-        r.url = "http://127.0.0.1:%d/test-archive" % r.server_port
-        self.addCleanup(r.server_close)
-        self.addCleanup(r.shutdown)
-        threading.Thread(target=r.serve_forever, args=(0.01,), daemon=True).start()
-        return r
+def start_peer(on_cleanup):
+    r = ThreadingHTTPServer(("127.0.0.1", 0), S3)
+    r.writes = []
+    r.reads = []
+    r.auth = []
+    r.pages = 0
+    r.xml = r.redirect = None
+    r.race = r.changing = r.corrupt = r.short = r.condition_fail = r.checksum = False
+    r.metadata = "private-metadata"
+    r.objects = {}
+    r.url = "http://127.0.0.1:%d/test-archive" % r.server_port
+    on_cleanup(r.server_close)
+    threading.Thread(target=r.serve_forever, args=(0.01,), daemon=True).start()
+    on_cleanup(r.shutdown)
+    return r
 
+
+class Objects(unittest.TestCase):
     def setUp(self):
-        self.a, self.b = self.start(), self.start()
+        self.a, self.b = start_peer(self.addCleanup), start_peer(self.addCleanup)
         self.key = "logs/한 글 +%2F?#"
         self.a.objects[self.key] = b"first"
         self.args = [self.a.url, self.b.url]
@@ -363,7 +364,7 @@ class Objects(unittest.TestCase):
         self.assertFalse(
             report("audit", self.b.url, "--expect-sha256", digest, env=CREDS, status=1)["verified"]
         )
-        other = self.start()
+        other = start_peer(self.addCleanup)
         other.objects[self.key] = b"first"
         self.assertFalse(
             report("audit", other.url, "--expect-sha256", digest, env=CREDS, status=1)["verified"]
