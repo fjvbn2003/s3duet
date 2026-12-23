@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to s3duet are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the version
+numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+While the version is 0.x, any release may change commands, options or output.
+
+## [Unreleased]
+
+- `tests/demo.py` runs a short local example with synthetic data, in English
+  or Korean. The offline tests check its command and output against both READMEs.
+- `make compare` runs approved transfers beside `rclone copy`,
+  `rclone copy --immutable` and `rclone sync`. The observations are in
+  [tests/rclone.json](tests/rclone.json).
+
+## 0.2.0 (2026-12-15)
+
+- Add `audit`, which reads the standby alone and compares it with a saved
+  checkpoint.
+- `plan` reports that checkpoint as `standby_sha256`. It binds the target URL,
+  the prefix, object digests and selected headers, including retained keys.
+
+## 0.1.0 (2026-12-15)
+
+- `plan`, `apply`, `verify` and `check` for adding missing objects to a second
+  bucket with `If-None-Match: *`. The target server must enforce that condition.
+
+Versions 0.1.0 and 0.2.0 were set in the source on these dates. Neither
+has a Git tag. `s3duet --version` reports the version of a checkout.
