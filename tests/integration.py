@@ -89,7 +89,7 @@ def exercise(a, b, seed, *, stop_source=None):
         "data/space name": b"alpha",
         "data/space+name": b"beta",
         "data/percent%2Fname": b"literal",
-        "data/배송 + label/#1&.bin": bytes(range(256)) * 5000,
+        "data/배송 + label/No.\u202f1 #&.bin": bytes(range(256)) * 5000,
         "data/zero": b"",
     }
     selected = {"x-amz-meta-label": "trial", "Content-Type": "application/octet-stream"}

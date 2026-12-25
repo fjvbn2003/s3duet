@@ -300,10 +300,12 @@ def limits(cmd, name):
 
 
 def valid_key(name):
+    # Other spaces and invisible format characters are common in file names.
+    # They are safe because keys are percent-encoded in requests and escaped
+    # in the output.
     return (
-        len(name.encode("utf-8")) <= 1024
-        and "\\" not in name
-        and all(c.isprintable() for c in name)
+        not re.search(r"[\x00-\x1f\x7f-\x9f\\\ud800-\udfff]", name)
+        and len(name.encode("utf-8")) <= 1024
         and not any(part in (".", "..") for part in name.split("/"))
     )
 
@@ -365,7 +367,7 @@ def parse_listing(raw, bucket, prefix, limit):
         etag = xml_field(row, "ETag")
         need(
             key and valid_key(key) and key.startswith(prefix) and key not in values,
-            "unsafe or repeated key",
+            "unsafe or repeated key " + json.dumps(key[:1024]),
         )
         need(
             re.fullmatch("[0-9]{1,14}", size) and int(size) <= MAX_SINGLE,

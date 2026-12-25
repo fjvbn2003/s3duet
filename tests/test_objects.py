@@ -274,11 +274,48 @@ class Objects(unittest.TestCase):
         command("plan", "https://user:fake@example.invalid/data", self.b.url, env=CREDS, status=2)
 
     def test_ambiguous_or_out_of_scope_keys_are_refused(self):
-        for key in ["../elsewhere", "logs/./name", "logs/back\\slash", "logs/\x00bad"]:
-            self.a.objects = {key: b"bad"}
+        for key in [
+            "../elsewhere",
+            "logs/./name",
+            "logs/back\\slash",
+            "logs/\x00bad",
+            "logs/line\nbreak",
+            "logs/\x1b[31m",
+            "logs/\x7f",
+            "logs/\x85",
+        ]:
+            self.a.objects = {"logs/fine": b"ok", key: b"bad"}
             with self.subTest(key=key):
-                command("plan", *self.args, env=CREDS, status=1)
+                # Name the key, escaped, so that an operator can find it.
+                with self.assertRaises(RuntimeError) as failure:
+                    command("plan", *self.args, env=CREDS)
+                self.assertIn(json.dumps(key), str(failure.exception))
         self.assertEqual(self.a.reads, [])
+        command("plan", *self.args, "--prefix", "logs/\x1b", env=CREDS, status=2)
+        broken = b"\xff".decode("utf-8", "surrogateescape")
+        command("plan", *self.args, "--prefix", broken, env=CREDS, status=2)
+
+    def test_unicode_spaces_joined_emoji_and_format_characters_are_copied(self):
+        names = [
+            "Screenshot 9.41\u202fAM.png",
+            "a\u00a0b",
+            "\u65e5\u3000\u672c.txt",
+            "\U0001f468\u200d\U0001f4bb.txt",
+            "\u202eright-to-left",
+            "line\u2028separator",
+            "unassigned \U0001fbff",
+        ]
+        self.a.objects = {"logs/" + name: name.encode() for name in names}
+        p = self.plan("--page-size", 2, "--prefix", "logs/")
+        self.assertEqual(sorted(x["key"] for x in p["changes"]), sorted(self.a.objects))
+        self.apply(p["approval"], "--prefix", "logs/")
+        self.assertEqual(self.a.objects, self.b.objects)
+        command("verify", *self.args, env=CREDS)
+        audit = ["audit", self.b.url, "--prefix", "logs/", "--expect-sha256", p["standby_sha256"]]
+        self.assertTrue(report(*audit, env=CREDS)["verified"])
+        # Terminal output stays escaped.
+        self.b.objects.clear()
+        self.assertTrue(command("plan", *self.args, env=CREDS).isascii())
 
     def test_xml_requires_complete_unambiguous_pages(self):
         base = b"<ListBucketResult><Name>test-archive</Name><EncodingType>url</EncodingType><KeyCount>0</KeyCount><IsTruncated>false</IsTruncated></ListBucketResult>"

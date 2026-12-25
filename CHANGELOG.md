@@ -7,6 +7,13 @@ While the version is 0.x, any release may change commands, options or output.
 
 ## [Unreleased]
 
+- Copy keys that contain a no-break space, an ideographic space, a joined emoji
+  or another Unicode format character. One such key used to block the whole
+  bucket or prefix. Control characters are still refused.
+- Name the refused key, JSON-escaped, in the error of `plan`, `apply`, `verify`
+  and `audit`. `check` still reports only `source_invalid` or `target_invalid`.
+  Protect logs of these commands like stored plans.
+- Saved `standby_sha256` values and approvals are unchanged.
 - `tests/demo.py` runs a short local example with synthetic data, in English
   or Korean. The offline tests check its command and output against both READMEs.
 - `make compare` runs approved transfers beside `rclone copy`,

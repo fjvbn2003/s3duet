@@ -159,7 +159,10 @@ the restored metadata, then detected deletion of a zero-byte object.
 
 - The API uses path-style HTTPS, [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html),
   opaque ETags as GET preconditions and SHA-256 over complete object bodies.
-  It rejects redirects and ambiguous keys such as dot path components.
+  It rejects redirects. One key with a control character, a backslash or a
+  dot path component stops the command, and the error names that key. Other
+  UTF-8 keys are copied, including no-break spaces and joined emoji. Plans and
+  errors show non-ASCII characters as `\u` escapes.
   Both endpoints need to serve keys with their exact encoding.
 - The selected headers are `Content-Type`, `Content-Encoding`,
   `Content-Language`, `Content-Disposition`, `Cache-Control`, `Expires`
