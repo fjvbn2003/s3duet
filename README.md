@@ -163,6 +163,10 @@ With only B's credentials, the tool checked five objects totaling 1,280,016
 bytes over WireGuard. It detected a metadata-only replacement, accepted
 the restored metadata, then detected deletion of a zero-byte object.
 
+The [Ubuntu run](tests/ubuntu/two-guest.json) returned HTTP 412 for a
+conditional PUT and a GET with the wrong ETag. Even when both sides listed five
+objects, the check found one conflict, one pending key and one key only on B.
+
 ## What verification covers
 
 - The API uses path-style HTTPS, [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html),
@@ -196,7 +200,7 @@ backup and compare with trusted application checksums. An operator must
 isolate the original writer and verify B before redirecting traffic.
 There is no automatic promotion, delete or traffic switch.
 
-Use `main` for the local example. The [v0.1.0-rc.2 offline kit](https://github.com/fjvbn2003/duet-lab/releases/tag/v0.1.0-rc.2) ships this client with its own instructions.
+Use `main` for the local example. The [v0.1.0-rc.2 offline kit](https://github.com/fjvbn2003/duet-lab/releases/tag/v0.1.0-rc.2) contains an earlier build of `s3duet`. Use the instructions inside that kit.
 
 Two-node tools in the same series: [pgduet](https://github.com/fjvbn2003/pgduet) (PostgreSQL) · [mariaduet](https://github.com/fjvbn2003/mariaduet) (MariaDB) · [valkeyduet](https://github.com/fjvbn2003/valkeyduet) (Valkey) · [clickduet](https://github.com/fjvbn2003/clickduet) (ClickHouse) · [etcdduet](https://github.com/fjvbn2003/etcdduet) (etcd) · [weedduet](https://github.com/fjvbn2003/weedduet) (SeaweedFS) · [sqliteduet](https://github.com/fjvbn2003/sqliteduet) (SQLite) · [couchduet](https://github.com/fjvbn2003/couchduet) (CouchDB) · [natsduet](https://github.com/fjvbn2003/natsduet) (NATS JetStream) · [ociduet](https://github.com/fjvbn2003/ociduet) (OCI images) · [gitduet](https://github.com/fjvbn2003/gitduet) (Git). [Duet Lab](https://github.com/fjvbn2003/duet-lab) compares them and ships the offline kit.
 

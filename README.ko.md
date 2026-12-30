@@ -145,6 +145,11 @@ bin/s3duet audit "$dst" --prefix '2026/12/' \
 메타데이터만 바꾸면 실패했고 원복하면 통과했습니다. 이어서 0바이트 객체
 한 개를 지웠을 때도 불일치를 감지했습니다.
 
+[Ubuntu에서 얻은 기록](tests/ubuntu/two-guest.json)을 보면 양쪽에 객체가 다섯 개씩 있어도
+한 키는 충돌했고, 하나는 아직 복사되지 않았고, 하나는 B에만 남았습니다.
+기존 키에 `If-None-Match: *`를 붙여 PUT을 보내거나 잘못된 ETag를 지정해 GET을 보내면
+두 경우 모두 HTTP 412가 돌아왔습니다.
+
 ## 검증 범위와 한도
 
 - 경로 방식 HTTPS와 [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)를
@@ -170,7 +175,7 @@ bin/s3duet audit "$dst" --prefix '2026/12/' \
 별도 백업과 신뢰할 수 있는 업무 해시를 보관하고 원래 쓰기 경로를 차단한 뒤 B를 검증합니다.
 자동 승격이나 삭제, 트래픽 전환은 없습니다.
 
-위 실습은 `main` 기준입니다. [오프라인 묶음 v0.1.0-rc.2](https://github.com/fjvbn2003/duet-lab/releases/tag/v0.1.0-rc.2)에는 이 클라이언트와 별도 안내가 들어 있습니다.
+위 실습은 `main` 기준입니다. [오프라인 묶음 v0.1.0-rc.2](https://github.com/fjvbn2003/duet-lab/releases/tag/v0.1.0-rc.2)에는 이전 버전의 `s3duet`이 들어 있습니다. 그 묶음에서는 동봉한 안내를 따르세요.
 
 같은 시리즈의 두 노드 도구: [pgduet](https://github.com/fjvbn2003/pgduet/blob/main/README.ko.md) (PostgreSQL) · [mariaduet](https://github.com/fjvbn2003/mariaduet/blob/main/README.ko.md) (MariaDB) · [valkeyduet](https://github.com/fjvbn2003/valkeyduet/blob/main/README.ko.md) (Valkey) · [clickduet](https://github.com/fjvbn2003/clickduet/blob/main/README.ko.md) (ClickHouse) · [etcdduet](https://github.com/fjvbn2003/etcdduet/blob/main/README.ko.md) (etcd) · [weedduet](https://github.com/fjvbn2003/weedduet/blob/main/README.ko.md) (SeaweedFS) · [sqliteduet](https://github.com/fjvbn2003/sqliteduet/blob/main/README.ko.md) (SQLite) · [couchduet](https://github.com/fjvbn2003/couchduet/blob/main/README.ko.md) (CouchDB) · [natsduet](https://github.com/fjvbn2003/natsduet/blob/main/README.ko.md) (NATS JetStream) · [ociduet](https://github.com/fjvbn2003/ociduet/blob/main/README.ko.md) (OCI 이미지) · [gitduet](https://github.com/fjvbn2003/gitduet/blob/main/README.ko.md) (Git). [Duet Lab](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md)에서 전체 도구를 비교하고 오프라인 묶음을 받을 수 있습니다.
 
