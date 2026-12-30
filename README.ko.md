@@ -1,6 +1,6 @@
 # s3duet
 
-[English](README.md) · [로컬 실습](#충돌한-객체가-그대로-있는지-확인하기) · [실패·복구 데모](https://fjvbn2003.github.io/duet-lab/tools.html?tool=s3duet&lang=ko) · [Wiki](https://github.com/fjvbn2003/s3duet/wiki) · [기여 방법](CONTRIBUTING.ko.md) · [보안 제보](SECURITY.md) · [CI](https://github.com/fjvbn2003/s3duet/actions/workflows/ci.yml)
+[English](README.md) · [그림으로 보기](#키-하나의-충돌로-보류된-복사) · [로컬 실습](#충돌한-객체가-그대로-있는지-확인하기) · [실패·복구 데모](https://fjvbn2003.github.io/duet-lab/tools.html?tool=s3duet&lang=ko) · [Wiki](https://github.com/fjvbn2003/s3duet/wiki) · [기여 방법](CONTRIBUTING.ko.md) · [보안 제보](SECURITY.md) · [CI](https://github.com/fjvbn2003/s3duet/actions/workflows/ci.yml)
 
 **두 번째 S3 보관소에서 누락된 객체만 채우고 이미 존재하는 키는 보존합니다.**
 
@@ -30,6 +30,14 @@ B의 2025/order 값은 void입니다. 전체 계획은 여전히 거부됩니다
 접두사를 지정하면 검토 범위도 그만큼 좁아집니다. 두 연도를 함께 옮겨야 하는 업무라면 충돌이 보일 때 중단하고 양쪽 값을 보존하세요.
 
 [실험 결과와 다른 방식 비교](https://fjvbn2003.github.io/duet-lab/cases/ko/s3duet.html) · [두 VM 실측](tests/two-guest.json)
+
+### 키 하나의 충돌로 보류된 복사
+
+[![A에 새 키 하나가 있습니다. 다른 키가 충돌해 검토 대상이 보류됐고 B에는 새 키가 없습니다.](docs/recovery.ko.svg)](https://fjvbn2003.github.io/duet-lab/flow.html?tool=s3duet&lang=ko&step=1)
+
+로컬 예제에서는 범위를 `2026/`으로 좁힙니다. 아래 실험에서 `rclone copy --immutable`은 충돌한 객체를 남겨 두고 새 키를 복사했습니다. s3duet는 두 작업을 모두 보류했습니다. 오류가 나면 B에서 승인한 접두사 아래의 키를 전부 확인하세요.
+
+[직접 조작하기](https://fjvbn2003.github.io/duet-lab/flow.html?tool=s3duet&lang=ko&step=1) · [짧은 GIF 보기](https://fjvbn2003.github.io/duet-lab/animations/s3duet.ko.gif) · [복구 전 확인 순서](https://github.com/fjvbn2003/duet-lab/wiki/Recovery-decisions-KO)
 
 ## rclone과 어떤 차이가 있나요?
 

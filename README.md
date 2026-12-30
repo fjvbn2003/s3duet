@@ -1,6 +1,6 @@
 # s3duet
 
-[한국어](README.ko.md) · [Try locally](#keep-a-conflict-visible) · [Interactive drill](https://fjvbn2003.github.io/duet-lab/tools.html?tool=s3duet) · [Wiki](https://github.com/fjvbn2003/s3duet/wiki) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [CI](https://github.com/fjvbn2003/s3duet/actions/workflows/ci.yml)
+[한국어](README.ko.md) · [Illustrated drill](#one-conflict-held-the-entire-copy) · [Try locally](#keep-a-conflict-visible) · [Interactive drill](https://fjvbn2003.github.io/duet-lab/tools.html?tool=s3duet) · [Wiki](https://github.com/fjvbn2003/s3duet/wiki) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [CI](https://github.com/fjvbn2003/s3duet/actions/workflows/ci.yml)
 
 **Fill gaps in a second S3 archive without overwriting existing keys.**
 
@@ -33,6 +33,14 @@ B kept 2025/order as void. The full plan is still blocked.
 A prefix limits what you reviewed. If both years must move together, stop at the conflict and preserve both values.
 
 [See the experiment and alternatives](https://fjvbn2003.github.io/duet-lab/cases/s3duet.html) · [Two-VM drill](tests/two-guest.json)
+
+### One conflict held the entire copy
+
+[![A has a new key. B received none of it because another key conflicted in the reviewed batch.](docs/recovery.svg)](https://fjvbn2003.github.io/duet-lab/flow.html?tool=s3duet&lang=en&step=1)
+
+The local demo narrows the prefix to `2026/`. Here `rclone copy --immutable` refused an overwrite but added a new key. s3duet held the entire batch. After an error, check every key under the approved prefix on B.
+
+[Interactive walkthrough](https://fjvbn2003.github.io/duet-lab/flow.html?tool=s3duet&lang=en&step=1) · [Watch the GIF](https://fjvbn2003.github.io/duet-lab/animations/s3duet.gif) · [Recovery checklist](https://github.com/fjvbn2003/duet-lab/wiki/Recovery-decisions)
 
 ## Which copy policy do you need?
 
