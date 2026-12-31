@@ -127,6 +127,11 @@ or a lost response stops the operation. Completed objects can remain.
 Review a fresh plan before resuming. Protect the write credentials
 independently of this reproducible approval value.
 
+On `SIGTERM` or `SIGHUP`, for example from `timeout` or `systemctl stop`, `apply`
+removes the staged bodies and ends with that signal. `SIGKILL` and power loss
+leave them in a directory in `TMPDIR`. It can hold readable copies of the missing
+objects. Inspect and remove it.
+
 ## Can you check B after losing A?
 
 Two empty archives can agree after a shared deletion. Capture an independent

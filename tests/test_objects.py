@@ -3,10 +3,16 @@
 import base64
 import hashlib
 import json
+import os
 import runpy
+import signal
+import subprocess
+import sys
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from xml.sax.saxutils import escape
 
@@ -68,6 +74,11 @@ class S3(BaseHTTPRequestHandler):
         for name, value in (headers or {}).items():
             self.send_header(name, value)
         self.end_headers()
+        if data and data == self.server.hold:
+            self.wfile.write(data[:1])
+            self.server.holding.set()
+            self.server.release.wait(30)
+            return
         self.wfile.write(data)
 
     def listing(self, query):
@@ -148,7 +159,7 @@ def start_peer(on_cleanup):
     r.reads = []
     r.auth = []
     r.pages = 0
-    r.xml = r.redirect = None
+    r.xml = r.redirect = r.hold = None
     r.race = r.changing = r.corrupt = r.short = r.condition_fail = r.checksum = False
     r.metadata = "private-metadata"
     r.objects = {}
@@ -415,3 +426,58 @@ class Objects(unittest.TestCase):
     def test_a_conflict_yields_no_standby_digest(self):
         self.b.objects[self.key] = b"conflict"
         self.assertNotIn("standby_sha256", self.plan(status=1))
+
+    def stop(self, peer, key, place, args, signum, reader=True):
+        """Send a signal while the command holds a private copy and waits for the rest of one body."""
+        peer.hold, peer.holding, peer.release = key, threading.Event(), threading.Event()
+        self.addCleanup(peer.release.set)
+        with subprocess.Popen(
+            [sys.executable, str(TOOL), *map(str, args)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=dict(os.environ, TMPDIR=str(place), **CREDS),
+        ) as p:
+            self.assertTrue(peer.holding.wait(15), "the transfer did not start")
+            self.assertEqual(len(list(place.iterdir())), 1)
+            if not reader:
+                p.stderr.close()
+            p.send_signal(signum)
+            p.send_signal(signal.SIGTERM)  # a second signal must not interrupt the cleanup
+            self.assertIn(p.wait(timeout=10), (-signum, -signal.SIGTERM))
+            errors = p.stderr.read() if reader else None
+        peer.hold = None
+        peer.release.set()
+        if reader:
+            self.assertIn(b"stopped by a signal", errors)
+            self.assertNotIn(b"Traceback", errors)
+        self.assertEqual(list(place.iterdir()), [])
+
+    def test_stop_signals_remove_the_private_copy(self):
+        self.a.objects["logs/z"] = b"last one"
+        apply = ["apply", *self.args, "--conditional-writes", "--approve", self.plan()["approval"]]
+        with tempfile.TemporaryDirectory() as directory:
+            for signum in (signal.SIGTERM, signal.SIGHUP):
+                with self.subTest(signal=signum):
+                    self.stop(self.a, b"last one", Path(directory), apply, signum)
+            # The terminal is gone after SIGHUP, so the message cannot be written.
+            self.stop(self.a, b"last one", Path(directory), apply, signal.SIGHUP, False)
+        self.assertEqual(self.b.writes, [])
+        self.apply(self.plan()["approval"])
+
+    def test_a_signal_ignored_by_the_caller_stays_ignored(self):
+        code = (
+            "import os, runpy, signal, sys\n"
+            "m = runpy.run_path(sys.argv[1])\n"
+            "g = m['main'].__globals__\n"
+            "g['perform'] = lambda *args: [os.kill(os.getpid(), x) for x in m['STOP_SIGNALS']] and 0\n"
+            "sys.argv = sys.argv[1:]\n"
+            "sys.exit(m['main']())\n"
+        )
+
+        def ignore():
+            for name in (signal.SIGTERM, signal.SIGHUP):
+                signal.signal(name, signal.SIG_IGN)
+
+        call = [sys.executable, "-c", code, str(TOOL), "apply", *self.args, "--approve", "a" * 64, "--conditional-writes"]
+        p = subprocess.run(call, capture_output=True, preexec_fn=ignore, timeout=8, env=dict(os.environ, **CREDS))
+        self.assertEqual((p.returncode, p.stderr), (0, b""))

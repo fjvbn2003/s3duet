@@ -7,6 +7,10 @@ While the version is 0.x, any release may change commands, options or output.
 
 ## [Unreleased]
 
+- Remove the staged bodies when `apply` gets `SIGTERM` or `SIGHUP`. A job stopped
+  by `timeout` or `systemctl stop` left up to all missing objects in `TMPDIR` each
+  time. The exit status is unchanged. A signal that the caller ignores, for
+  example with `nohup`, stays ignored. `SIGKILL` and power loss still leave them.
 - Copy keys that contain a no-break space, an ideographic space, a joined emoji
   or another Unicode format character. One such key used to block the whole
   bucket or prefix. Control characters are still refused.
