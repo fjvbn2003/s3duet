@@ -172,6 +172,29 @@ The [Ubuntu run](tests/ubuntu/two-guest.json) returned HTTP 412 for a
 conditional PUT and a GET with the wrong ETag. Even when both sides listed five
 objects, the check found one conflict, one pending key and one key only on B.
 
+## The body matched. Why did the metadata check stop?
+
+An invoice can still contain the same bytes after a change to its customer
+label. [GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
+can report `x-amz-missing-meta: 1` when one entry could not be returned.
+The client cannot tell which label is missing. It stops even if both
+endpoints return the same bytes.
+
+| When the response arrives | What to do |
+| --- | --- |
+| During the initial scan | No upload has started. Check the original metadata on the side reporting `source_invalid` or `target_invalid`. |
+| While reading back an upload | A new key may already exist on B. Keep it. Pause writes, compare both sides and review a fresh plan. |
+| During `audit` | Exit 1 with no verification receipt. Keep the previous checkpoint. Do not switch traffic. |
+
+An absent header or a single `0` passes this check. A nonzero, repeated
+or malformed value stops it. The header itself is never copied. Use a
+trusted record to recover missing labels before approving another copy.
+[Try the regression tests](tests/test_objects.py) with synthetic responses.
+
+```sh
+python3 -B -m unittest discover -s tests -p test_objects.py -k missing_metadata -k incomplete_retained
+```
+
 ## What verification covers
 
 - The API uses path-style HTTPS, [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html),

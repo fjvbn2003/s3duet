@@ -448,8 +448,14 @@ def parse_listing(raw, bucket, prefix, limit):
 
 def object_headers(reply):
     output = {}
+    seen_missing = False
     for name, value in reply.getheaders():
         name = name.lower()
+        if name == "x-amz-missing-meta":
+            # GetObject can omit metadata even when the body and ETag match.
+            need(not seen_missing and value == "0", "cannot verify all metadata (x-amz-missing-meta)")
+            seen_missing = True
+            continue
         if name in OBJECT_HEADERS or name.startswith("x-amz-meta-"):
             need(
                 re.fullmatch("[a-z0-9._-]{1,160}", name)
@@ -507,6 +513,7 @@ class Bucket:
     def read(self, key, entry, output=None):
         with self.client.request("GET", self.path(key), {"If-Match": entry["etag"]}) as reply:
             need(reply.getheader("ETag") == entry["etag"], "object changed after listing")
+            headers = object_headers(reply)
             left = entry["size"]
             need(reply.getheader("Content-Length", str(left)) == str(left), "unexpected payload size")
             sha = hashlib.sha256()
@@ -523,7 +530,7 @@ class Bucket:
             encoded = reply.getheader("x-amz-checksum-sha256")
             if encoded and reply.getheader("x-amz-checksum-type") != "COMPOSITE":
                 need(encoded == base64.b64encode(sha.digest()).decode(), "incorrect object checksum")
-            return dict(sha256=sha.hexdigest(), headers=object_headers(reply))
+            return dict(sha256=sha.hexdigest(), headers=headers)
 
     def scan(self, stage=None):
         for key, entry in self.entries.items():

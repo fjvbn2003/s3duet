@@ -7,6 +7,12 @@ While the version is 0.x, any release may change commands, options or output.
 
 ## [Unreleased]
 
+- Stop if `GetObject` reports missing metadata, including during standby
+  audits and upload verification. An incomplete response can no longer
+  produce a verified checkpoint. Existing complete approvals keep the same
+  format. If a read-back fails, preserve the uploaded keys and reassess
+  the copy before retrying.
+
 - Remove the staged bodies when `apply` gets `SIGTERM` or `SIGHUP`. A job stopped
   by `timeout` or `systemctl stop` left up to all missing objects in `TMPDIR` each
   time. The exit status is unchanged. A signal that the caller ignores, for

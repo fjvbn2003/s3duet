@@ -154,6 +154,28 @@ bin/s3duet audit "$dst" --prefix '2026/12/' \
 기존 키에 `If-None-Match: *`를 붙여 PUT을 보내거나 잘못된 ETag를 지정해 GET을 보내면
 두 경우 모두 HTTP 412가 돌아왔습니다.
 
+## 본문이 같은데 왜 메타데이터 검사에서 멈췄나요?
+
+청구서에 붙은 고객 번호가 달라져도 파일 내용은 같을 수 있습니다.
+[GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html) 응답의
+`x-amz-missing-meta: 1`은 메타데이터 한 항목을 받지 못했다는 뜻입니다.
+어떤 항목이 빠졌는지 알 수 없으므로 양쪽의 바이트가 같아도 검사를 중단합니다.
+
+| 누락을 발견한 시점 | 다음 조치 |
+| --- | --- |
+| 복사 전 첫 대조 | 아직 올린 객체가 없습니다. `source_invalid`이면 A, `target_invalid`이면 B에서 원래 메타데이터를 확인하세요. |
+| 올린 뒤 다시 읽을 때 | B에 새 객체가 남았을 수 있습니다. 삭제하지 마세요. 쓰기를 막고 양쪽을 대조한 뒤 새 계획을 검토하세요. |
+| `audit` 실행 중 | 종료 코드 1로 끝나고 검증 결과를 출력하지 않습니다. 기존 체크포인트를 보관하고 트래픽 전환을 보류하세요. |
+
+헤더가 없거나 `0` 한 개만 있으면 이 검사를 통과합니다. 0이 아닌 값이나
+중복 또는 잘못된 형식은 거부합니다. 이 헤더 자체는 복사하지 않습니다.
+신뢰할 수 있는 기록과 대조해 빠진 값을 복구한 뒤 새 복사를 승인하세요.
+[로컬 시험](tests/test_objects.py)은 가상의 응답을 사용합니다.
+
+```sh
+python3 -B -m unittest discover -s tests -p test_objects.py -k missing_metadata -k incomplete_retained
+```
+
 ## 검증 범위와 한도
 
 - 경로 방식 HTTPS와 [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)를

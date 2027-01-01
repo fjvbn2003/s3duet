@@ -130,6 +130,7 @@ class S3(BaseHTTPRequestHandler):
         if self.headers.get("If-Match") != etag(body) or s.condition_fail:
             return self.reply(412)
         headers = {"ETag": etag(body), "Content-Type": "text/plain", "x-amz-meta-sample": s.metadata}
+        headers.update(s.extra_headers)
         if s.checksum:
             headers["x-amz-checksum-sha256"] = base64.b64encode(bytes(32)).decode()
         self.reply(200, body[:-1] if s.short else body, headers)
@@ -161,6 +162,7 @@ def start_peer(on_cleanup):
     r.pages = 0
     r.xml = r.redirect = r.hold = None
     r.race = r.changing = r.corrupt = r.short = r.condition_fail = r.checksum = False
+    r.extra_headers = {}
     r.metadata = "private-metadata"
     r.objects = {}
     r.url = "http://127.0.0.1:%d/test-archive" % r.server_port
@@ -239,6 +241,82 @@ class Objects(unittest.TestCase):
         self.b.objects = self.a.objects.copy()
         self.b.metadata = "changed"
         self.assertTrue(self.plan(status=1)["blocked"])
+
+    def test_missing_metadata_blocks_the_entire_copy_before_any_put(self):
+        self.a.objects["logs/new"] = b"another body"
+        p = self.plan()
+        self.a.extra_headers = {"X-Amz-Missing-Meta": "1"}
+        self.assertEqual(command("plan", *self.args, "--json", env=CREDS, status=1), "")
+        self.apply(p["approval"], status=1)
+        self.assertEqual(self.b.writes, [])
+        self.assertEqual(self.b.objects, {})
+
+    def test_incomplete_retained_object_stops_a_pending_copy(self):
+        self.b.objects["logs/retained"] = b"keep"
+        p = self.plan()
+        self.assertEqual(p["metrics"]["pending_objects"], 1)
+        self.assertEqual(p["metrics"]["retained_objects"], 1)
+        self.b.extra_headers = {"x-amz-missing-meta": "1"}
+        self.apply(p["approval"], status=1)
+        self.assertEqual(self.b.writes, [])
+        self.assertEqual(self.b.objects, {"logs/retained": b"keep"})
+
+    def test_missing_metadata_is_not_a_verified_standby(self):
+        self.b.objects.update(self.a.objects)
+        p = self.plan()
+        self.b.extra_headers = {"x-amz-missing-meta": "2"}
+        command("verify", *self.args, env=CREDS, status=1)
+        offline = {k: v for k, v in CREDS.items() if k.startswith("S3DUET_B_")}
+        before = list(self.a.reads)
+        result = command(
+            "audit", self.b.url, "--expect-sha256", p["standby_sha256"], "--json", env=offline, status=1
+        )
+        self.assertEqual(result, "")
+        self.assertEqual(self.a.reads, before)
+        self.assertEqual(self.b.writes, [])
+
+    def test_missing_metadata_on_readback_refuses_success_after_put(self):
+        p = self.plan()
+        self.b.extra_headers = {"x-amz-missing-meta": "1"}
+        self.apply(p["approval"], status=1)
+        self.assertEqual(self.b.writes, [self.key])
+        self.assertEqual(self.b.objects, self.a.objects)
+        self.b.extra_headers.clear()
+        self.assertEqual(self.plan()["changes"], [])
+
+    def test_missing_metadata_reason_is_bounded_and_identifies_the_side(self):
+        self.b.objects.update(self.a.objects)
+        for peer, reason in ((self.a, "source_invalid"), (self.b, "target_invalid")):
+            for fields in (
+                {"X-AmZ-MiSsInG-MeTa": "1"},
+                {"x-amz-missing-meta": "-1"},
+                {"x-amz-missing-meta": "private-value"},
+                {"x-amz-missing-meta": ""},
+                {"x-amz-missing-meta": "0, 0"},
+                {"x-amz-missing-meta": "0", "X-Amz-Missing-Meta": "0"},
+            ):
+                with self.subTest(reason=reason, fields=fields):
+                    peer.extra_headers = fields
+                    row = report("check", *self.args, env=CREDS, status=1)
+                    self.assertFalse(row["healthy"])
+                    self.assertEqual(row["reasons"], [reason])
+                    self.assertNotIn("private-value", json.dumps(row))
+                    self.assertNotIn("logs/", json.dumps(row))
+            peer.extra_headers = {"x-amz-missing-meta": "1"}
+            output = command("check", *self.args, "--prometheus", env=CREDS, status=1)
+            self.assertIn("s3duet_healthy 0", output)
+            self.assertIn('s3duet_fault{reason="%s"} 1' % reason, output)
+            peer.extra_headers.clear()
+
+    def test_zero_missing_metadata_preserves_approvals_and_checkpoints(self):
+        p = self.plan()
+        self.a.extra_headers = {"X-Amz-Missing-Meta": "0"}
+        self.assertEqual(self.plan(), p)
+        self.apply(p["approval"])
+        self.b.extra_headers = {"x-amz-missing-meta": "0"}
+        self.assertEqual(self.plan()["standby_sha256"], p["standby_sha256"])
+        command("verify", *self.args, env=CREDS)
+        self.assertTrue(report("check", *self.args, env=CREDS)["healthy"])
 
     def test_stale_source_target_or_prefix_is_rejected(self):
         plan = self.plan()
