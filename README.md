@@ -172,6 +172,32 @@ The [Ubuntu run](tests/ubuntu/two-guest.json) returned HTTP 412 for a
 conditional PUT and a GET with the wrong ETag. Even when both sides listed five
 objects, the check found one conflict, one pending key and one key only on B.
 
+### Both stores still have 28 bytes. Can we reopen?
+
+Invoice 43 belongs to store 7. A second, empty object marks the close of
+business. We saved B’s checkpoint after verifying the copy, then changed
+the store label without changing the invoice. Every row below has 28
+bytes of object data **on each side**.
+
+| Change | A and B agree (`verify`) | B matches the saved record (`audit`) |
+| --- | --- | --- |
+| Invoice and closing marker copied | Yes | Yes |
+| Only B says store 9 | No | No |
+| Both say store 9 | Yes | No |
+| Both labels restored to store 7 | Yes | Yes |
+| Both closing markers deleted | Yes | No |
+
+With A stopped, B still held the invoice. The audit rejected it as an
+incomplete archive. Keep the original checkpoint and check the closing
+record with the business owner before switching readers.
+
+[Two Ubuntu hosts](tests/ubuntu/invoice.json) · [Previous object drill](tests/ubuntu/2026-12-30-two-guest.json).
+Replay all five rows using two local HTTP fixtures and no cloud account.
+
+```sh
+python3 -B -m unittest discover -s tests -p test_objects.py -k same_28_bytes
+```
+
 ## The body matched. Why did the metadata check stop?
 
 An invoice can still contain the same bytes after a change to its customer

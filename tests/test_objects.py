@@ -130,6 +130,8 @@ class S3(BaseHTTPRequestHandler):
         if self.headers.get("If-Match") != etag(body) or s.condition_fail:
             return self.reply(412)
         headers = {"ETag": etag(body), "Content-Type": "text/plain", "x-amz-meta-sample": s.metadata}
+        if key in s.labels:
+            headers["x-amz-meta-label"] = s.labels[key]
         headers.update(s.extra_headers)
         if s.checksum:
             headers["x-amz-checksum-sha256"] = base64.b64encode(bytes(32)).decode()
@@ -150,6 +152,8 @@ class S3(BaseHTTPRequestHandler):
             return self.reply(400)
         if self.headers.get("x-amz-meta-sample") != s.metadata:
             return self.reply(400)
+        if self.headers.get("x-amz-meta-label") is not None:
+            s.labels[key] = self.headers["x-amz-meta-label"]
         s.objects[key] = b"corrupt" if s.corrupt else body
         self.reply(200, headers={"ETag": etag(body)})
 
@@ -162,6 +166,7 @@ def start_peer(on_cleanup):
     r.pages = 0
     r.xml = r.redirect = r.hold = None
     r.race = r.changing = r.corrupt = r.short = r.condition_fail = r.checksum = False
+    r.labels = {}
     r.extra_headers = {}
     r.metadata = "private-metadata"
     r.objects = {}
@@ -479,6 +484,57 @@ class Objects(unittest.TestCase):
         self.b.objects.pop("logs/keep")
         self.assertFalse(inspect(1)["verified"])
         self.assertEqual(before, (self.a.pages, len(self.a.reads), len(self.b.writes)))
+
+    def test_compare_the_same_28_bytes_with_the_reviewed_checkpoint(self):
+        """Replay the five states from the independent two-guest trial on loopback."""
+        trial = json.loads((Path(__file__).parent / "ubuntu" / "invoice.json").read_bytes())
+        self.assertEqual((trial["guests"], trial["observer"], trial["transport"]), (2, "b", "WireGuard"))
+        result = trial["result"]
+        key, marker = "daily/invoice-43.json", "daily/closed"
+        self.assertEqual((result["key"], result["marker"]), (key, marker))
+        body = b'{"invoice":43,"amount":700}\n'
+        self.assertEqual(len(body), 28)
+        self.a.objects = {key: body, marker: b""}
+        self.a.labels[key] = "store-7"
+        options = ["--prefix", "daily/", "--page-size", "1"]
+        p = self.plan(*options)
+        self.apply(p["approval"], *options)
+        self.assertEqual(self.b.labels, {key: "store-7"})
+        saved = ["audit", self.b.url, *options, "--expect-sha256", p["standby_sha256"]]
+        offline = {k: v for k, v in CREDS.items() if k.startswith("S3DUET_B_")}
+        stages = []
+
+        def inspect(name, equal, matches):
+            command("verify", *self.args, *options, env=CREDS, status=0 if equal else 1)
+            before = len(self.a.reads)
+            receipt = report(*saved, env=offline, status=0 if matches else 1)
+            self.assertEqual(len(self.a.reads), before)
+            self.assertIs(receipt["verified"], matches)
+            self.assertEqual(self.a.objects, self.b.objects)
+            self.assertEqual(self.b.objects[key], body)
+            stages.append(
+                dict(
+                    stage=name,
+                    source=self.a.labels[key],
+                    standby=self.b.labels[key],
+                    close_marker=marker in self.b.objects,
+                    equal=equal,
+                    saved_match=matches,
+                    **receipt["metrics"],
+                )
+            )
+
+        inspect("reviewed", True, True)
+        self.b.labels[key] = "store-9"
+        inspect("standby_changed", False, False)
+        self.a.labels[key] = "store-9"
+        inspect("both_changed", True, False)
+        self.a.labels[key] = self.b.labels[key] = "store-7"
+        inspect("restored", True, True)
+        for peer in (self.a, self.b):
+            del peer.objects[marker]
+        inspect("empty_marker_lost", True, False)
+        self.assertEqual(stages, result["stages"])
 
     def test_audit_detects_equal_loss_and_refuses_invalid_evidence(self):
         p = self.plan()

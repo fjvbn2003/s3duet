@@ -1,0 +1,76 @@
+{
+  "guests": 2,
+  "observed_at": "2027-01-01T07:04:30+00:00",
+  "transport": "WireGuard",
+  "image": "docker.io/rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c",
+  "source_sha256": "431cd29a4a9078723229aef65a974da6dcddadd4af30c48ab67db233a3ff7a6e",
+  "result": {
+    "key": "daily/invoice-43.json",
+    "marker": "daily/closed",
+    "page_size": 1,
+    "size": 28,
+    "source_stopped": true,
+    "stages": [
+      {
+        "bytes": 28,
+        "close_marker": true,
+        "equal": true,
+        "objects": 2,
+        "saved_match": true,
+        "source": "store-7",
+        "stage": "reviewed",
+        "standby": "store-7"
+      },
+      {
+        "bytes": 28,
+        "close_marker": true,
+        "equal": false,
+        "objects": 2,
+        "saved_match": false,
+        "source": "store-7",
+        "stage": "standby_changed",
+        "standby": "store-9"
+      },
+      {
+        "bytes": 28,
+        "close_marker": true,
+        "equal": true,
+        "objects": 2,
+        "saved_match": false,
+        "source": "store-9",
+        "stage": "both_changed",
+        "standby": "store-9"
+      },
+      {
+        "bytes": 28,
+        "close_marker": true,
+        "equal": true,
+        "objects": 2,
+        "saved_match": true,
+        "source": "store-7",
+        "stage": "restored",
+        "standby": "store-7"
+      },
+      {
+        "bytes": 28,
+        "close_marker": false,
+        "equal": true,
+        "objects": 1,
+        "saved_match": false,
+        "source": "store-7",
+        "stage": "empty_marker_lost",
+        "standby": "store-7"
+      }
+    ],
+    "standby_only": {
+      "bytes": 28,
+      "objects": 1,
+      "verified": false
+    }
+  },
+  "runtime": "Docker 29.1.3",
+  "os": "Ubuntu 24.04.5 LTS",
+  "architecture": "amd64",
+  "source_commit": "d34c14808fdaffb3908df4fabb1395fde581ef4f",
+  "observer": "b"
+}
